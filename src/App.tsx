@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useMemo, useState } from 'react'
 import { parseLots, plan, TIER_LABEL, ZONE_LABEL, type Size, type Tier } from './engine'
 import { loadLog, makeEntry, saveLog, toCsv, type LogEntry } from './log'
-import { readSheet } from './ocr'
+import Scanner from './Scanner'
 
 const TIERS: Tier[] = ['hand', 'ucart', 'flat', 'pallet']
 const SIZES: Size[] = ['S', 'M', 'L', 'XL']
@@ -54,30 +54,19 @@ export default function App() {
   const [bring, setBring] = useState<Tier>('hand')
   const [note, setNote] = useState('')
   const [log, setLog] = useState<LogEntry[]>(loadLog)
-  const [scanPct, setScanPct] = useState<number | null>(null)
-  const [scanError, setScanError] = useState('')
-  const fileRef = useRef<HTMLInputElement>(null)
+  const [scanning, setScanning] = useState(false)
 
   const lots = useMemo(() => parseLots(input), [input])
   const p = useMemo(() => plan(lots, overrides), [lots, overrides])
 
   const go = (s: Screen) => { setScreen(s); window.scrollTo(0, 0) }
 
-  const onPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = '' // drop the photo reference; nothing is kept
-    if (!file) return
-    setScanError('')
-    setScanPct(0)
-    try {
-      const text = (await readSheet(file, setScanPct)).trim()
-      if (!text) setScanError('No text found. Try again with more light, closer to the sheet.')
-      else { setInput(prev => (prev.trim() ? `${prev.trimEnd()}\n${text}` : text)); setShowEntry(true) }
-    } catch {
-      setScanError('Could not read the photo. Check your connection the first time (OCR downloads once), then try again.')
-    } finally {
-      setScanPct(null)
-    }
+  // Scanner pages add up: each "Use" / "Scan Next Page" appends to the lots box.
+  const addScan = (raw: string) => {
+    const text = raw.trim()
+    if (!text) return
+    setInput(prev => (prev.trim() ? `${prev.trimEnd()}\n${text}` : text))
+    setShowEntry(true)
   }
 
   const cycleSize = (lot: string, current: Size) => {
@@ -93,7 +82,7 @@ export default function App() {
   })
 
   const reset = () => {
-    setInput(''); setOverrides({}); setNote(''); setPicked(new Set()); setShowEntry(false); setScanError('')
+    setInput(''); setOverrides({}); setNote(''); setPicked(new Set()); setShowEntry(false)
   }
 
   const save = () => {
@@ -118,7 +107,6 @@ export default function App() {
   const misses = log.filter(e => e.predicted !== e.actual).reverse()
   const matchPct = log.length ? Math.round(((log.length - misses.length) / log.length) * 100) : 0
   const hasLots = lots.length > 0
-  const scanning = scanPct !== null
 
   // ---------- screens ----------
 
@@ -129,15 +117,9 @@ export default function App() {
       <div className="group scan-card">
         <div className="scan-icon"><CameraIcon size={40} /></div>
         <p className="scan-hint">Photograph the pick sheet. The photo stays on this phone.</p>
-        <button
-          className={hasLots ? 'btn secondary' : 'btn primary'}
-          onClick={() => fileRef.current?.click()}
-          disabled={scanning}
-        >
-          {scanning ? `Reading sheet… ${scanPct}%` : hasLots ? 'Scan Another Page' : 'Scan Pick Sheet'}
+        <button className={hasLots ? 'btn secondary' : 'btn primary'} onClick={() => setScanning(true)}>
+          {hasLots ? 'Scan Another Page' : 'Scan Pick Sheet'}
         </button>
-        <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={onPhoto} hidden />
-        {scanError && <p className="error">{scanError}</p>}
       </div>
 
       {!showEntry && !hasLots ? (
@@ -328,6 +310,7 @@ export default function App() {
 
   return (
     <>
+      {scanning && <Scanner onAdd={addScan} onClose={() => setScanning(false)} />}
       <main>
         {tab === 'log' ? logScreen : screen === 'result' && hasLots ? result : screen === 'bring' && hasLots ? bringScreen : pickup}
       </main>

@@ -1,43 +1,33 @@
-// In-browser OCR for pick sheets. The photo never leaves the phone:
-// it is decoded into a canvas, read by tesseract.js locally, then dropped.
+// In-browser OCR helpers. Images never leave the phone: frames are drawn into
+// in-memory canvases, read by tesseract.js locally, then dropped.
 // (The OCR engine + English data are downloaded once and cached by the browser.)
+import type { Worker } from 'tesseract.js'
 
-const TARGET_WIDTH = 1600
+export type OcrWorker = Worker
 
-// Downscale to ~1600px wide and convert to grayscale.
-async function prepare(file: File): Promise<HTMLCanvasElement> {
-  const bmp = await createImageBitmap(file) // honors EXIF rotation in modern browsers
-  const scale = Math.min(1, TARGET_WIDTH / bmp.width)
+// Crop a region of an image/video/canvas, downscale to at most `maxWidth`, and grayscale it.
+export function toGrayCanvas(
+  src: CanvasImageSource, sx: number, sy: number, sw: number, sh: number, maxWidth: number,
+): HTMLCanvasElement {
+  const scale = Math.min(1, maxWidth / sw)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.round(bmp.width * scale)
-  canvas.height = Math.round(bmp.height * scale)
+  canvas.width = Math.max(1, Math.round(sw * scale))
+  canvas.height = Math.max(1, Math.round(sh * scale))
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height)
-  bmp.close()
-
+  ctx.drawImage(src, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const d = img.data
   for (let i = 0; i < d.length; i += 4) {
-    const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]
-    d[i] = d[i + 1] = d[i + 2] = y
+    d[i] = d[i + 1] = d[i + 2] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]
   }
   ctx.putImageData(img, 0, 0)
   return canvas
 }
 
-export async function readSheet(file: File, onProgress: (pct: number) => void): Promise<string> {
-  onProgress(0)
-  const canvas = await prepare(file)
-  // Lazy-load so tesseract isn't in the main bundle.
+// One reusable English worker. Lazy-loaded so tesseract isn't in the main bundle.
+export async function createOcrWorker(onProgress?: (pct: number) => void): Promise<OcrWorker> {
   const { createWorker } = await import('tesseract.js')
-  const worker = await createWorker('eng', undefined, {
-    logger: m => { if (m.status === 'recognizing text') onProgress(Math.round(m.progress * 100)) },
+  return createWorker('eng', undefined, {
+    logger: m => { if (m.status === 'recognizing text') onProgress?.(Math.round(m.progress * 100)) },
   })
-  try {
-    const { data } = await worker.recognize(canvas)
-    return data.text
-  } finally {
-    await worker.terminate()
-    canvas.width = canvas.height = 0 // release pixels
-  }
 }
