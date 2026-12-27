@@ -16,6 +16,8 @@ export const FUSE = {
 // Size class from dims + weight, in the engine's terms (S hand, M U-cart, L flat cart, XL pallet).
 export function sizeClassOf(d: Dims, weightLb?: number): Size {
   const w = weightLb ?? 0
+  // Long thin boxes (blinds, rods, trim) ride a U-cart unless they're very long or heavy.
+  if (d.w <= 8 && d.h <= 8 && w <= 50) return d.l > 96 ? 'L' : 'M'
   if ((d.l >= 48 && d.w >= 40) || d.l > 96 || w > 150) return 'XL'
   if (d.l > 36 || d.w > 24 || w > 50) return 'L'
   if (d.l > 18 || d.w > 14 || w > 15) return 'M'

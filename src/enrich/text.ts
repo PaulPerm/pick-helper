@@ -72,6 +72,28 @@ export function boxFromAssembled(d: Dims, title: string): Dims {
   return round(sortDims(d.l * BOXING.pad, d.w * BOXING.pad, d.h * BOXING.pad))
 }
 
+// Blinds, shades, curtains and rods: the title gives the WINDOW size, but they ship in a long thin
+// box as long as the listed width (first number, "54.5W x 64L" / "36x64").
+const LONG_THIN = /blinds?\b|shades?\b|curtains?\b|\brods?\b/i
+const LONG_THIN_CROSS = 6
+// Title numbers this small are ambiguous ("1x4" LED panel and "9x7" garage door are in FEET), so
+// they are not trusted as a size.
+const MIN_TITLE_DIM = 12
+
+export function titleDims(title: string): { dims: Dims; why: string } | null {
+  const all = dimsInches(title)
+  if (!all.length) return null
+  if (LONG_THIN.test(title)) {
+    return { dims: round(sortDims(all[0], LONG_THIN_CROSS, LONG_THIN_CROSS)), why: 'window size in title; ships in a long thin box' }
+  }
+  // "24-36 x 80 in." gives 80 twice (from "36 x 80" and "80 in"); with no "A x B x C" the repeat is an echo.
+  const triple = /\d[^x×\d]*[x×]\s*\d[\d.]*[^x×\d]*[x×]\s*\d/i.test(title)
+  const d = (all.length >= 3 && !triple ? [...new Set(all)] : all).sort((x, y) => y - x)
+  if (d.length < 2 || d[0] < MIN_TITLE_DIM) return null
+  const [a, b, c = Math.min(a, b) * 0.5] = d
+  return { dims: round(sortDims(a, b, c)), why: d.length >= 3 ? 'dims in title' : 'two dims in title (depth guessed)' }
+}
+
 export function extractText(title: string, description = ''): TextExtract {
   const text = `${title}\n${description}`
   const model = text.match(/model\s*(?:#|no\.?|number)?\s*[:#]?\s*([A-Z0-9][A-Z0-9\-/.]{2,})/i)?.[1].replace(/[.\-/]+$/, '')
@@ -92,11 +114,8 @@ export function extractText(title: string, description = ''): TextExtract {
       evidence: [`assembled ${round(asm).l} x ${round(asm).w} x ${round(asm).h} in`, BOXING.flatpack.test(title) ? 'ships flat-packed' : 'boxed = assembled x1.1'],
     })
   }
-  const td = [...new Set(dimsInches(title))]
-  if (td.length >= 2) {
-    const [a, b, c = Math.min(a, b) * 0.5] = td.sort((x, y) => y - x)
-    estimates.push({ kind: 'title', dims: round(sortDims(a, b, c)), weightLb, confidence: TEXT_CONFIDENCE.title, evidence: ['dims in title'] })
-  }
+  const title2 = titleDims(title)
+  if (title2) estimates.push({ kind: 'title', dims: title2.dims, weightLb, confidence: TEXT_CONFIDENCE.title, evidence: [title2.why] })
   estimates.sort((a, b) => b.confidence - a.confidence)
   const top = estimates[0]
   return {

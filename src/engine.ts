@@ -360,7 +360,9 @@ export function plan(lots: Lot[], overrides: Record<string, Size> = {}, catalog:
   const items = lots.map(l => {
     let s: SizedLot = { ...sizeLot(l), source: 'keyword', sourceConfidence: 0.3 }
     const c = catalog[l.id]
-    if (c && c.confidence >= CATALOG_CONFIDENT) {
+    // Confirmed skid lots (s / os) stay skid-size whatever the listing says about the item.
+    const skid = l.suffix === 's' || l.suffix === 'os'
+    if (c && c.confidence >= CATALOG_CONFIDENT && !skid) {
       s = { ...s, size: c.size, points: RULES.points[c.size] * l.qty, confident: true, source: c.source, sourceConfidence: c.confidence,
         reason: `catalog: ${c.source} (${Math.round(c.confidence * 100)}%)${l.qty > 1 ? ` · qty ${l.qty}` : ''}` }
     }

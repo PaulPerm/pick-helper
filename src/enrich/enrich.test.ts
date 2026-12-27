@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseLots } from '../engine.js'
+import { parseLots, plan } from '../engine.js'
 import { catalogFromCsv } from './csv.js'
 import { extractText } from './text.js'
 import { fuse, sizeClassOf } from './fuse.js'
@@ -152,5 +152,30 @@ describe('catalog CSV import', () => {
       { lot: '85r', title: 'Wire Shelving, 3-Tier', description: 'Assembled Width (in.) 36', imageUrls: [] },
       { lot: '721o', title: 'Shower Base', description: '', imageUrls: [] },
     ])
+  })
+})
+
+describe('title dims are only trusted when they make sense', () => {
+  const t = (title: string) => extractText(title).best
+  it('blinds/shades ship in a long thin box as long as the listed width', () => {
+    expect(t('White Cordless Faux Wood Blind 54.5W x 64L')!.dims).toEqual({ l: 54.5, w: 6, h: 6 })
+    expect(sizeClassOf(t('White Cordless Faux Wood Blind 54.5W x 64L')!.dims!)).toBe('M')
+    expect(t('Snow Drift Cordless Cellular Shades 60x48')!.dims!.l).toBe(60)
+  })
+  it('ignores tiny ambiguous numbers (feet vs inches)', () => {
+    expect(t('Lithonia 1x4 LED Panel Light')).toBeUndefined()
+    expect(t('Classic Steel Short Panel 9x7 Insulated Door')).toBeUndefined()
+  })
+  it('keeps all three dims of an A x B x C title', () => {
+    expect(t('Traverse 60x60x30 Bath Wall Surround')!.dims).toEqual({ l: 60, w: 60, h: 30 })
+  })
+})
+
+describe('catalog sizes never override a confirmed skid lot', () => {
+  it('735os stays skid-size even if the listing says small', () => {
+    const p = plan(parseLots('735os Garage Door'), {}, { '735os': { size: 'S', confidence: 0.95, source: 'package' } })
+    expect(p.items[0].size).toBe('XL')
+    const q = plan(parseLots('1076 GE Microwave'), {}, { '1076': { size: 'M', confidence: 0.95, source: 'package' } })
+    expect(q.items[0]).toMatchObject({ size: 'M', source: 'package' })
   })
 })
