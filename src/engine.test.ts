@@ -172,3 +172,24 @@ describe('"c" suffix', () => {
     expect(sizeLot(parseLots('1782s Blinds')[0])).toMatchObject({ size: 'XL', confident: true })
   })
 })
+
+describe('auction header lines are not lots', () => {
+  it('"1120 HOME IMPROVEMENT ~NORRY~ & ~LEWISBURG~" is a header', () => {
+    const lots = parseLots('1120 HOME IMPROVEMENT ~NORRY~ & ~LEWISBURG~\n22r Chrome Shelving')
+    expect(lots.map(l => [l.lot, l.auction])).toEqual([['22r', '1120']])
+  })
+  it('"1119 TOOL & BATTERY ~NORRY~" is a header', () => {
+    const lots = parseLots('1119 TOOL & BATTERY ~NORRY~\n480t Rotary Tool')
+    expect(lots.map(l => [l.lot, l.auction])).toEqual([['480t', '1119']])
+  })
+  it('mixed-case "860 Box Lot Home Improvement" is still a lot', () => {
+    expect(parseLots('860 Box Lot Home Improvement').map(l => l.lot)).toEqual(['860'])
+  })
+  it('OCR variant without tildes: "1121 ONLINE AUCTION WILLIAMSPORT"', () => {
+    const lots = parseLots('1121 ONLINE AUCTION WILLIAMSPORT\n5r Drill')
+    expect(lots.map(l => [l.lot, l.auction])).toEqual([['5r', '1121']])
+  })
+  it('skips Auction Date and Settlement lines', () => {
+    expect(parseLots('Auction Date: 12/20/2026\n1500 Settlement Summary\n22r Shelving').map(l => l.lot)).toEqual(['22r'])
+  })
+})

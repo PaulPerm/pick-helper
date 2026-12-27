@@ -134,16 +134,23 @@ const LONG_THIN = /blinds?\b|shades?\b|curtain|rod\b/
 // ---------- parsing ----------
 
 const LOT_LINE = /^\s*(\d{1,5})(pp|os|ow|r|t|b|w|s|c|o)?\b[\s:.\-]*(.*)$/i
-const JUNK = /hammer price|receipt|lot total|premium|tax total|balance|settlement|bidcard|@|global payments|invoice|page \d|printed|qty sold|^lot #|^title|^description|^charge|^amount|discount|pd cash|gift ?card/i
+const JUNK = /hammer price|receipt|lot total|premium|tax total|balance|settlement|auction date|bidcard|@|global payments|invoice|page \d|printed|qty sold|^lot #|^title|^description|^charge|^amount|discount|pd cash|gift ?card/i
 const AUCTION_HEADER = /^\s*(?:auction\s*#?\s*)?(\d{3,5})\s+(.+)$/i
 const AUCTION_ONLY = /^\s*auction\s*#?\s*(\d{3,5})\s*$/i
+// Sheet header lines like "1120 HOME IMPROVEMENT ~NORRY~ & ~LEWISBURG~" or "1119 TOOL & BATTERY ~NORRY~".
+// Case-SENSITIVE on purpose: a mixed-case title like "860 Box Lot Home Improvement" is a lot, not a header.
+const AUCTION_LINE = /~|AUCTION|HOME IMPROVEMENT|TOOL\s*&\s*BATTERY/
+const AUCTION_LINE_NUM = /^\s*(\d{3,4})\b/
 const TITLE_COUNT = /^\(\s*(\d{1,2})\s*\)/ // "(2) White Faux Wood Blinds"
 const hasTitle = (text: string) => /[a-z]{3,}/i.test(text)
 
-// "1120 HOME IMPROVEMENT" -> "1120". All caps, and every word must be an auction word.
+// Returns the auction id if the line is an auction header, else null.
 function auctionHeader(line: string): string | null {
   const only = line.match(AUCTION_ONLY)
   if (only) return only[1]
+  const num = line.match(AUCTION_LINE_NUM)
+  if (num && AUCTION_LINE.test(line)) return num[1]
+  // "1120 HOME IMPROVEMENT": all caps, and every word is an auction word.
   const m = line.match(AUCTION_HEADER)
   if (!m || /[a-z]/.test(m[2])) return null
   const words = m[2].trim().split(/\s+/)
