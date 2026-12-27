@@ -1,9 +1,11 @@
-// Minimal Vercel KV (Upstash Redis REST) client. Env: KV_REST_API_URL, KV_REST_API_TOKEN
-// (set automatically when a KV / Upstash store is connected to the Vercel project).
+// Minimal Upstash Redis REST client (Vercel's former "KV"). Connecting an Upstash for Redis store
+// from the Vercel Marketplace adds the credentials as env vars; either naming style works:
+// KV_REST_API_URL / KV_REST_API_TOKEN, or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN.
 
 async function cmd<T = unknown>(...args: (string | number)[]): Promise<T> {
-  const url = process.env.KV_REST_API_URL, token = process.env.KV_REST_API_TOKEN
-  if (!url || !token) throw new Error('KV is not configured (KV_REST_API_URL / KV_REST_API_TOKEN)')
+  const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL
+  const token = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN
+  if (!url || !token) throw new Error('Redis is not configured: connect an Upstash for Redis store to the project in Vercel (Storage / Marketplace)')
   const res = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

@@ -64,7 +64,7 @@ The exported CSV only holds lot numbers, titles, sizes and your notes, with no c
 
 Gives every lot a size from its catalog listing, with a confidence score. Catalog data only, never customer data.
 
-1. In Vercel, connect a KV (Upstash Redis) store and set `ADMIN_TOKEN`. See `.env.example` for all variables. Keys live only in Vercel env vars.
+1. In Vercel, connect an Upstash for Redis store (Storage → Marketplace) and set `ADMIN_TOKEN`. See `.env.example` for all variables. Keys live only in Vercel env vars.
 2. In the app: **Log > Catalog tools**. Enter the admin token and auction #, then tap **Upload Catalog CSV** (columns: `lot,title,description`).
 3. Tap **Prepare Auction** (ideally the night before). It reads sizes and weights from the descriptions (free). If enabled, it also looks up specs by model/UPC (`SPEC_LOOKUP_ENABLED`) and sends one Claude batch for the lots that are still unsure (`VISION_ENABLED`). Tap **Check Status** later to merge the batch.
 4. On the floor: **Pickup > Today's auctions > Download**. Scanned lots are then checked against the catalog (near misses fixed, non-lots ignored), and confident sizes are used for the recommendation and the load view.
