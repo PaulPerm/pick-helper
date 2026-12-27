@@ -186,24 +186,24 @@ export default function App() {
           <div className="group-header">{ZONE_LABEL[zone]}</div>
           <div className="group">
             {items.map(i => {
-              const done = picked.has(i.lot)
+              const done = picked.has(i.id)
               return (
-                <div key={i.lot} className={`cell lead ${done ? 'done' : ''}`}>
+                <div key={i.id} className={`cell lead ${done ? 'done' : ''}`}>
                   <button
                     className={`check-circle ${done ? 'on' : ''}`}
-                    onClick={() => togglePicked(i.lot)}
+                    onClick={() => togglePicked(i.id)}
                     aria-label={done ? `Unmark ${i.lot}` : `Mark ${i.lot} picked`}
                     aria-pressed={done}
                   >
                     {done && <CheckIcon />}
                   </button>
                   <div className="cell-body">
-                    <div className="truncate"><b>{i.lot}</b> {i.text || <span className="secondary">(no title)</span>}</div>
+                    <div className="truncate"><b>{i.lot}</b>{i.qty > 1 ? ` ×${i.qty}` : ''} {i.text || <span className="secondary">(no title)</span>}</div>
                     <div className="sub truncate">{i.reason}</div>
                   </div>
                   <button
                     className="size"
-                    onClick={() => cycleSize(i.lot, i.size)}
+                    onClick={() => cycleSize(i.id, i.size)}
                     aria-label={`Size ${i.size}${i.confident ? '' : ', guessed'}. Tap to change.`}
                   >
                     {i.size}{i.confident ? '' : '?'}

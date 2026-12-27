@@ -8,11 +8,14 @@ export type Zone =
   | 'outside' | 'outside-wall' | 'outside-skid'
 
 export interface Lot {
+  id: string       // unique key: "1120-1607w" when the auction is known, else "1607w"
   lot: string      // e.g. "1607w"
   num: number      // 1607
   suffix: string   // "w"
   zone: Zone
   text: string     // title (+ any description text that followed it)
+  auction?: string // auction id from a header line, e.g. "1120"
+  qty: number      // Qty Sold × "(N)" count in the title; 1 if neither is given
 }
 
 export interface SizedLot extends Lot {
@@ -43,7 +46,21 @@ export const RULES = {
   pointsPerPallet: 40,    // rough capacity for "~N pallets"
   maxFeet: 16,            // ignore ft values above this (cords, hoses, tarps)
   maxInches: 120,
+  maxQty: 20,             // a bare number up to this, right after a titled lot, is its Qty Sold
+  // Highest lot number per auction, when known. A suffix-less lot above it that ends in
+  // 0/5 is treated as an OCR misread of o/s (e.g. "7770" -> "777o"). Empty = unknown.
+  auctionMaxLot: {} as Record<string, number>,
 }
+
+// Words that make up an auction header line, e.g. "1120 HOME IMPROVEMENT", "1119 TOOL & BATTERY".
+// A header is an auction number followed ONLY by these words (all caps), so an all-caps
+// lot title like "1076 DEWALT 20V MAX BATTERY" is not mistaken for one.
+export const AUCTION_WORDS = new Set([
+  'AUCTION', 'HOME', 'IMPROVEMENT', 'TOOL', 'TOOLS', 'BATTERY', 'BATTERIES', 'GENERAL', 'MERCHANDISE',
+  'FURNITURE', 'APPLIANCE', 'APPLIANCES', 'ELECTRONICS', 'OUTDOOR', 'LAWN', 'GARDEN', 'HOUSEHOLD',
+  'HARDWARE', 'HOLIDAY', 'DECOR', 'LIGHTING', 'PLUMBING', 'ELECTRICAL', 'FLOORING', 'BUILDING',
+  'SUPPLIES', 'MATERIALS', 'KITCHEN', 'BATH', 'RETURNS', 'OVERSTOCK', 'MISC', '&', 'AND', '-', '/',
+])
 
 export const SUFFIX_ZONE: Record<string, Zone> = {
   r: 'rack', t: 'rack', b: 'rack',
@@ -78,24 +95,36 @@ const ZONE_DEFAULT: Record<Zone, Size> = {
   outside: 'M', 'outside-wall': 'M', skid: 'XL', 'outside-skid': 'XL',
 }
 
+// A keyword rule: `re` matches the title; `not` (optional) vetoes the rule when it also
+// matches, so the search moves on to the next rule.
+export interface KeywordRule { re: RegExp; size: Size; not?: RegExp }
+
 // First match wins, so specific/small phrases come before generic big words
 // ("door lock" must hit S before "door" hits L).
-export const KEYWORDS: [RegExp, Size][] = [
+export const KEYWORDS: KeywordRule[] = [
   // specific overrides
-  [/stacking kit/, 'M'],
-  [/pressure washer/, 'L'],
+  { re: /stacking kit/, size: 'M' },
+  { re: /pressure washer/, size: 'L' },
 
   // XL - needs a pallet / pallet jack
-  [/\bskid\b|\bpallet\b|garage door|insulated door|surround|recliner|refrigerator|fridge|freezer|dishwasher|\brange\b|vanity|generator|display|bathtub|\btub\b|sofa|couch|loveseat|mattress|treadmill|riding mower|skid steer|\bwasher\b|\bdryer\b/, 'XL'],
+  { re: /\bskid\b|\bpallet\b|garage door|insulated door|surround|recliner|freezer|dishwasher|vanity|bathtub|\btub\b|sofa|couch|loveseat|treadmill|riding mower|skid steer/, size: 'XL' },
+  { re: /refrigerator|fridge/, size: 'XL', not: /filter|thermometer|magnet|organizer|\bbins?\b/ },
+  { re: /\brange\b/, size: 'XL', not: /range hood|extension|\bcord\b/ },
+  { re: /generator/, size: 'XL', not: /cover|\bcord\b|cable|transfer switch|interlock/ },
+  { re: /display/, size: 'XL', not: /display (light|case|stand|shelf|rack)|with display|digital display|lcd display|\bled display light/ },
+  { re: /mattress/, size: 'XL', not: /mattress (pad|cover|topper|protector)/ },
+  { re: /\bwasher\b/, size: 'XL', not: /\b(flat|lock|split|fender|rubber|nylon|steel|zinc|sealing)\s+washers?\b|washers\b|washer (hoses?|pan|drain|outlet box)/ },
+  { re: /\bdryer\b/, size: 'XL', not: /dryer (vent|duct|sheets?|balls?|cord|clamp)|hair dryer|vent/ },
 
   // S - one hand
-  [/batter(y|ies)|clip light|flashlight|filter|detector|eyeshade|burner|\btips\b|\block\b|deadbolt|\bknob|lever|hinge|bit set|\bbits?\b|blade|hole saw|hole dozer|attachment|accessor|register|\bvest\b|jacket|gloves|pants|\btape\b|socket|wrench|pliers|screwdriver|rotary tool|path light|bulb|cabinet pull|\bpulls?\b|cylinder|handle ?set|mailbox mount/, 'S'],
+  { re: /batter(y|ies)|clip light|flashlight|filter|detector|eyeshade|burner|\btips\b|\block\b|deadbolt|\bknob|lever|hinge|bit set|\bbits?\b|blade|hole saw|hole dozer|attachment|accessor|register|\bvest\b|jacket|gloves|pants|\btape\b|socket|wrench|pliers|screwdriver|rotary tool|path light|bulb|cabinet pull|\bpulls?\b|cylinder|handle ?set|mailbox mount|door ?stops?|door ?mats?|washers\b/, size: 'S' },
 
   // L - flat cart
-  [/christmas tree|\btree\b|microwave|cabinet|shower base|\bsink\b|\bpanel\b|door frame|\bdoor\b|\bchair\b|countertop|drawer|mower|table saw|miter saw|workbench|ladder|toilet|water heater|dresser|\bdesk\b|\btable\b|grill|fire pit|\bwindow\b/, 'L'],
+  { re: /christmas tree|\btree\b/, size: 'L', not: /tree (stand|pruner|trimmer|topper|skirt|collar|bag|storage)|pruner/ },
+  { re: /microwave|cabinet|shower base|\bsink\b|\bpanel\b|door frame|\bdoor\b|\bchair\b|countertop|drawer|mower|table saw|miter saw|workbench|ladder|toilet|water heater|dresser|\bdesk\b|\btable\b|grill|fire pit|\bwindow\b/, size: 'L' },
 
-  // M - U-cart
-  [/drill|impact|driver|\bsaw\b|oscillating|sander|grinder|glue gun|caulk|\bpump\b|blower|compressor|vacuum|\bvac\b|work light|high bay|underlayment|roofing|box lot|assorted|bucket|organizer|tool bag|shelving|tread|coffee|heater|\bfan\b|inverter|jump starter|charger|trimmer|nailer|stapler|tarp|hose|shovel|rake|broom|blinds?\b|shades?\b|fixture|chandelier|tote|mailbox|light/, 'M'],
+  // M - U-cart (no generic "light" catch-all: lights are sized by a specific phrase or dims)
+  { re: /drill|impact|driver|\bsaw\b|oscillating|sander|grinder|glue gun|caulk|\bpump\b|blower|compressor|vacuum|\bvac\b|work light|high bay|underlayment|roofing|box lot|assorted|bucket|organizer|tool bag|shelving|tread|coffee|heater|\bfan\b|inverter|jump starter|charger|trimmer|nailer|stapler|tarp|hose|shovel|rake|broom|blinds?\b|shades?\b|fixture|chandelier|tote|mailbox|tree stand|pruner/, size: 'M' },
 ]
 
 // Items whose listed dims are the *window/product* size, not the box.
@@ -104,32 +133,67 @@ const LONG_THIN = /blinds?\b|shades?\b|curtain|rod\b/
 
 // ---------- parsing ----------
 
-const LOT_LINE = /^\s*(\d{1,4})(pp|os|ow|r|t|b|w|s|c|o)?\b[\s:.\-]*(.*)$/i
+const LOT_LINE = /^\s*(\d{1,5})(pp|os|ow|r|t|b|w|s|c|o)?\b[\s:.\-]*(.*)$/i
 const JUNK = /hammer price|receipt|lot total|premium|tax total|balance|settlement|bidcard|@|global payments|invoice|page \d|printed|qty sold|^lot #|^title|^description|^charge|^amount|discount|pd cash|gift ?card/i
+const AUCTION_HEADER = /^\s*(?:auction\s*#?\s*)?(\d{3,5})\s+(.+)$/i
+const AUCTION_ONLY = /^\s*auction\s*#?\s*(\d{3,5})\s*$/i
+const TITLE_COUNT = /^\(\s*(\d{1,2})\s*\)/ // "(2) White Faux Wood Blinds"
+const hasTitle = (text: string) => /[a-z]{3,}/i.test(text)
 
-export function parseLots(input: string): Lot[] {
+// "1120 HOME IMPROVEMENT" -> "1120". All caps, and every word must be an auction word.
+function auctionHeader(line: string): string | null {
+  const only = line.match(AUCTION_ONLY)
+  if (only) return only[1]
+  const m = line.match(AUCTION_HEADER)
+  if (!m || /[a-z]/.test(m[2])) return null
+  const words = m[2].trim().split(/\s+/)
+  return words.length && words.every(w => AUCTION_WORDS.has(w)) && words.some(w => w.length > 1) ? m[1] : null
+}
+
+const makeId = (auction: string | undefined, lot: string) => (auction ? `${auction}-${lot}` : lot)
+
+export interface ParseOptions { auctionMaxLot?: Record<string, number> }
+
+export function parseLots(input: string, opts: ParseOptions = {}): Lot[] {
+  const maxLot = opts.auctionMaxLot ?? RULES.auctionMaxLot
   const lots: Lot[] = []
+  const qtySold = new Map<Lot, number>()
   let current: Lot | null = null
+  let auction: string | undefined
 
   for (const raw of input.split(/\r?\n/)) {
     const line = raw.trim()
     if (!line || JUNK.test(line)) continue
+
+    const header = auctionHeader(line)
+    if (header) { auction = header; current = null; continue }
+
+    // A bare number on its own line: Qty Sold for the lot above, or noise, or a typed lot.
+    if (/^\d{1,5}$/.test(line)) {
+      const n = parseInt(line, 10)
+      if (current && hasTitle(current.text) && !qtySold.has(current) && n >= 1 && n <= RULES.maxQty) {
+        qtySold.set(current, n)
+        continue
+      }
+      if (n < 10) continue
+    }
 
     const m = line.match(LOT_LINE)
     if (m) {
       const num = parseInt(m[1], 10)
       const suffix = (m[2] || '').toLowerCase()
       const rest = (m[3] || '').trim()
-      const hasWords = /[a-z]{3,}/i.test(rest)
-      // A bare small number with no suffix is probably the Qty column.
-      const bareQty = !suffix && !rest && num < 10
-      if ((hasWords || !rest) && !bareQty) {
+      if (hasTitle(rest) || !rest) {
+        const lot = `${num}${suffix}`
         current = {
-          lot: `${num}${suffix}`,
+          id: makeId(auction, lot),
+          lot,
           num,
           suffix,
           zone: SUFFIX_ZONE[suffix] ?? 'floor',
           text: rest,
+          auction,
+          qty: 1,
         }
         lots.push(current)
         continue
@@ -139,9 +203,33 @@ export function parseLots(input: string): Lot[] {
     if (current) current.text = `${current.text} ${line}`.trim()
   }
 
-  // De-dupe exact repeats (same sheet scanned twice).
+  for (const l of lots) {
+    const count = l.text.match(TITLE_COUNT)
+    l.qty = (qtySold.get(l) ?? 1) * (count ? Math.max(1, parseInt(count[1], 10)) : 1)
+  }
+
+  // OCR often reads a trailing "o"/"s" suffix as 0/5 ("777o" -> "7770"). Only undo that when
+  // there is evidence: the number is above the auction's known max lot, or the base number
+  // appears with a letter suffix elsewhere on the same sheet (same auction).
+  for (const l of lots) {
+    if (l.suffix || l.num < 100) continue
+    const last = l.num % 10
+    if (last !== 0 && last !== 5) continue
+    const base = Math.floor(l.num / 10)
+    const max = l.auction !== undefined ? maxLot[l.auction] : undefined
+    const overMax = max !== undefined && l.num > max
+    const seenWithSuffix = lots.some(o => o !== l && o.num === base && o.suffix !== '' && o.auction === l.auction)
+    if (!overMax && !seenWithSuffix) continue
+    l.num = base
+    l.suffix = last === 0 ? 'o' : 's'
+    l.lot = `${base}${l.suffix}`
+    l.id = makeId(l.auction, l.lot)
+    l.zone = SUFFIX_ZONE[l.suffix]
+  }
+
+  // De-dupe exact repeats (same sheet scanned twice) by auction + lot.
   const seen = new Set<string>()
-  return lots.filter(l => (seen.has(l.lot) ? false : (seen.add(l.lot), true)))
+  return lots.filter(l => (seen.has(l.id) ? false : (seen.add(l.id), true)))
 }
 
 // ---------- sizing ----------
@@ -193,15 +281,17 @@ const bigger = (a: Size, b: Size) => (RANK[a] >= RANK[b] ? a : b)
 export function sizeLot(lot: Lot): SizedLot {
   const t = lot.text.toLowerCase()
 
-  if (lot.zone === 'skid' || lot.zone === 'outside-skid') {
-    return { ...lot, size: 'XL', points: RULES.points.XL, reason: 'skid lot', confident: true }
+  // "s" / "os" are confirmed skid lots. "c" is unconfirmed: size it normally (XL if nothing
+  // matches) and mark it as a guess.
+  if (lot.suffix === 's' || lot.suffix === 'os') {
+    return { ...lot, size: 'XL', points: RULES.points.XL * lot.qty, reason: 'skid lot', confident: true }
   }
 
   let size: Size | null = null
   let reason = ''
-  for (const [re, sz] of KEYWORDS) {
-    const m = t.match(re)
-    if (m) { size = sz; reason = `"${m[0]}"`; break }
+  for (const rule of KEYWORDS) {
+    const m = t.match(rule.re)
+    if (m && !rule.not?.test(t)) { size = rule.size; reason = `"${m[0]}"`; break }
   }
 
   const dims = dimsInches(lot.text)
@@ -218,8 +308,13 @@ export function sizeLot(lot: Lot): SizedLot {
     reason = `guess from zone (${lot.zone})`
     confident = false
   }
+  if (lot.suffix === 'c') {
+    confident = false
+    reason = `${reason} · "c" suffix unconfirmed`
+  }
+  if (lot.qty > 1) reason = `${reason} · qty ${lot.qty}`
 
-  return { ...lot, size, points: RULES.points[size], reason, confident, maxDimIn }
+  return { ...lot, size, points: RULES.points[size] * lot.qty, reason, confident, maxDimIn }
 }
 
 // ---------- recommendation ----------
@@ -227,13 +322,13 @@ export function sizeLot(lot: Lot): SizedLot {
 export function plan(lots: Lot[], overrides: Record<string, Size> = {}): Plan {
   const items = lots.map(l => {
     const s = sizeLot(l)
-    const o = overrides[l.lot]
+    const o = overrides[l.id]
     return o && o !== s.size
-      ? { ...s, size: o, points: RULES.points[o], reason: `set by you (was ${s.size})`, confident: true }
+      ? { ...s, size: o, points: RULES.points[o] * l.qty, reason: `set by you (was ${s.size})`, confident: true }
       : s
   })
   const points = items.reduce((a, i) => a + i.points, 0)
-  const count = (s: Size) => items.filter(i => i.size === s).length
+  const count = (s: Size) => items.filter(i => i.size === s).reduce((a, i) => a + i.qty, 0)
   const xl = count('XL'), lg = count('L')
   const reasons: string[] = []
   let tier: Tier

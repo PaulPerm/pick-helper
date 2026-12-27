@@ -10,7 +10,7 @@ const hasTitle = (l: Lot) => /[a-z]{3,}/i.test(l.text)
 export function lotsKey(lots: Lot[]): string | null {
   if (lots.length === 0) return null
   if (lots.length === 1 && !hasTitle(lots[0])) return null
-  return [...new Set(lots.map(l => l.lot))].sort().join(',')
+  return [...new Set(lots.map(l => l.id))].sort().join(',')
 }
 
 // Feed each OCR pass in. Capture when the same qualifying lot set shows up in two

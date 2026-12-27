@@ -282,8 +282,8 @@ export default function Scanner({ onAdd, onClose }: { onAdd: (text: string) => v
           {n > 0 ? (
             <div className="group sheet-list">
               {result.lots.map(l => (
-                <div key={l.lot} className="cell">
-                  <b className="sheet-lot">{l.lot}</b>
+                <div key={l.id} className="cell">
+                  <b className="sheet-lot">{l.lot}{l.qty > 1 ? ` ×${l.qty}` : ''}</b>
                   <span className="cell-body truncate secondary">{l.text || '(no title)'}</span>
                 </div>
               ))}

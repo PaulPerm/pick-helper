@@ -94,3 +94,81 @@ describe('dims', () => {
     expect(sizeLot(parseLots('312r Smart Door Lock with WiFi')[0]).size).toBe('S')
   })
 })
+
+describe('auction-aware parsing', () => {
+  it('reads auction headers and attaches auctionId', () => {
+    const lots = parseLots('1120 HOME IMPROVEMENT\n22r Chrome shelving\n1119 TOOL & BATTERY\n480t Rotary Tool')
+    expect(lots.map(l => [l.auction, l.lot])).toEqual([['1120', '22r'], ['1119', '480t']])
+  })
+  it('keeps the same lot number from two auctions, dedupes within one', () => {
+    const lots = parseLots('1120 HOME IMPROVEMENT\n480t Drill\n480t Drill\n1119 TOOL & BATTERY\n480t Rotary Tool')
+    expect(lots.map(l => l.id)).toEqual(['1120-480t', '1119-480t'])
+  })
+  it('does not mistake all-caps lot titles for headers', () => {
+    const lots = parseLots('1076 DEWALT 20V MAX BATTERY\n1500 DEWALT DRILL')
+    expect(lots.map(l => [l.lot, l.auction])).toEqual([['1076', undefined], ['1500', undefined]])
+  })
+})
+
+describe('qty', () => {
+  it('reads Qty Sold as a bare number after the title/description', () => {
+    const lots = parseLots('1076 GE Microwave\nStainless, 1.1 cu ft\n3\n1338 9 ft tree\n1')
+    expect(lots.map(l => [l.lot, l.qty])).toEqual([['1076', 3], ['1338', 1]])
+  })
+  it('reads "(2) ..." in the title and multiplies by Qty Sold', () => {
+    expect(parseLots('894o (2) White Faux Wood Blinds')[0].qty).toBe(2)
+    expect(parseLots('894o (2) White Faux Wood Blinds\n3')[0].qty).toBe(6)
+  })
+  it('multiplies points by qty', () => {
+    const one = plan(parseLots('170t DEWALT Circular Saw'))
+    const four = plan(parseLots('170t DEWALT Circular Saw\n4'))
+    expect(four.points).toBe(one.points * 4)
+  })
+  it('still accepts typed bare lot numbers', () => {
+    expect(parseLots('22r\n1338\n2900c').map(l => l.lot)).toEqual(['22r', '1338', '2900c'])
+  })
+})
+
+describe('OCR suffix fix (0 -> o, 5 -> s)', () => {
+  it('leaves a legit lot like 3600 alone', () => {
+    expect(parseLots('3600 Cordless Drill')[0].lot).toBe('3600')
+    expect(parseLots('1120 HOME IMPROVEMENT\n3600 Cordless Drill', { auctionMaxLot: { 1120: 4000 } })[0].lot).toBe('3600')
+  })
+  it('leaves 7770 alone when there is no evidence', () => {
+    expect(parseLots('7770 White Blinds')[0].lot).toBe('7770')
+  })
+  it('7770 -> 777o when above the auction max lot', () => {
+    const l = parseLots('1120 HOME IMPROVEMENT\n7770 White Blinds', { auctionMaxLot: { 1120: 2000 } })[0]
+    expect([l.lot, l.zone]).toEqual(['777o', 'outside'])
+  })
+  it('7770 -> 777o when 777 appears with a letter suffix on the sheet', () => {
+    expect(parseLots('777w Blinds\n7770 White Blinds').map(l => l.lot)).toEqual(['777w', '777o'])
+  })
+  it('17825 -> 1782s with evidence', () => {
+    expect(parseLots('1782w Blinds\n17825 Skid Lot of Blinds').map(l => l.lot)).toEqual(['1782w', '1782s'])
+  })
+})
+
+describe('keyword false positives', () => {
+  for (const title of ['door mat', 'door stop', 'tree stand', 'tree pruner', 'flat washers', 'LED display light', 'light bulb', 'washer hose', 'refrigerator water filter', 'generator cover', 'dryer vent clamp']) {
+    it(`"${title}" is not large`, () => {
+      expect(['S', 'M']).toContain(sizeLot(parseLots(`100 ${title}`)[0]).size)
+    })
+  }
+  it('real big items still size big', () => {
+    expect(sizeLot(parseLots('100 LG Front Load Washer')[0]).size).toBe('XL')
+    expect(sizeLot(parseLots('100 Interior Door')[0]).size).toBe('L')
+    expect(sizeLot(parseLots('100 9 ft Christmas Tree')[0]).size).toBe('L')
+    expect(sizeLot(parseLots('816s LG Display')[0]).size).toBe('XL')
+  })
+})
+
+describe('"c" suffix', () => {
+  it('is unconfirmed, not a hard skid rule', () => {
+    const s = sizeLot(parseLots('2900c Box of Drills')[0])
+    expect(s.confident).toBe(false)
+    expect(s.size).toBe('M')
+    expect(sizeLot(parseLots('2900c')[0])).toMatchObject({ size: 'XL', confident: false })
+    expect(sizeLot(parseLots('1782s Blinds')[0])).toMatchObject({ size: 'XL', confident: true })
+  })
+})
