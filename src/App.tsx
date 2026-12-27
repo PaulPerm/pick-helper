@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { parseLots, plan, TIER_LABEL, ZONE_LABEL, type Size, type Tier } from './engine'
 import { loadLog, makeEntry, saveLog, toCsv, type LogEntry } from './log'
+import { readSheet } from './ocr'
 
 const TIERS: Tier[] = ['hand', 'ucart', 'flat', 'pallet']
 const SIZES: Size[] = ['S', 'M', 'L', 'XL']
@@ -13,6 +14,26 @@ export default function App() {
   const [log, setLog] = useState<LogEntry[]>(loadLog)
   const [saved, setSaved] = useState<Tier | null>(null)
   const [showLog, setShowLog] = useState(false)
+  const [scanPct, setScanPct] = useState<number | null>(null)
+  const [scanError, setScanError] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const onPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = '' // drop the photo reference; nothing is kept
+    if (!file) return
+    setScanError('')
+    setScanPct(0)
+    try {
+      const text = (await readSheet(file, setScanPct)).trim()
+      if (!text) setScanError('No text found. Try again with more light, closer to the sheet.')
+      else { setInput(prev => (prev.trim() ? `${prev.trimEnd()}\n${text}` : text)); setSaved(null) }
+    } catch {
+      setScanError('Could not read the photo. Check your connection the first time (OCR downloads once), then try again.')
+    } finally {
+      setScanPct(null)
+    }
+  }
 
   const lots = useMemo(() => parseLots(input), [input])
   const p = useMemo(() => plan(lots, overrides), [lots, overrides])
@@ -51,6 +72,18 @@ export default function App() {
       </header>
 
       <section>
+        <button className="scan wide" onClick={() => fileRef.current?.click()} disabled={scanPct !== null}>
+          {scanPct === null ? '📷 Scan sheet' : `Reading sheet… ${scanPct}%`}
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={onPhoto}
+          hidden
+        />
+        {scanError && <p className="error small">{scanError}</p>}
         <label htmlFor="sheet">Lots (scan, paste, or type)</label>
         <textarea
           id="sheet"

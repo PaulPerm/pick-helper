@@ -26,6 +26,8 @@ button:disabled { opacity: .45; }
 button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
 button.danger { color: var(--bad); border-color: var(--bad); }
 button.wide { width: 100%; text-align: left; }
+button.scan { text-align: center; font-size: 20px; padding: 18px 14px; margin-bottom: 12px; }
+.error { color: var(--bad); }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; margin: 2px 0; }
