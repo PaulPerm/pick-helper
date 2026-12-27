@@ -1,7 +1,7 @@
-import { lazy, Suspense, useMemo, useRef, useState, type TouchEvent } from 'react'
-import { parseLots, plan, RULES, SUFFIX_ZONE, ZONE_LABEL, type Lot, type Size, type Tier } from './engine'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
+import { parseLots, plan, RULES, SUFFIX_ZONE, ZONE_LABEL, type CatalogSize, type Lot, type Size, type Tier } from './engine'
 import {
-  answerEntry, isDecided, loadLog, loadSpotCheck, makeLogEntry, saveLog, saveSpotCheck,
+  answerEntry, isDecided, loadLog, loadSpotCheck, makeLogEntry, saveLog, saveSpotCheck, sourceMetrics,
   shouldSpotCheck, statusOf, toCsv, type LogEntry,
 } from './log'
 import { checkLots, type LotCheck } from './ocrcheck'
@@ -11,6 +11,12 @@ import Scanner from './Scanner'
 import ScanStrip from './ScanStrip'
 import LotEditor, { type LotDraft } from './LotEditor'
 import Boundary from './Boundary'
+import CatalogPanel from './CatalogPanel'
+import CatalogAdmin from './CatalogAdmin'
+import { enrichedFor, loadCatalogs } from './catalog'
+import { indexCatalogs, snapToCatalog } from './enrich/snap'
+import { FUSE } from './enrich/fuse'
+import type { Catalog } from './enrich/types'
 import { boxesFor, DECKS } from './fit'
 import { packLoad, PALLET, type DeckSpec } from './pack'
 
@@ -24,6 +30,12 @@ type Modal =
   | { kind: 'add' }
   | { kind: 'check'; id: string }
   | { kind: 'wrong' }
+
+// Plain names for where a size estimate came from.
+const SOURCE_LABEL: Record<string, string> = {
+  keyword: 'Title keywords', package: 'Package size in listing', assembled: 'Assembled size in listing',
+  title: 'Size in title', spec: 'Spec lookup', vision: 'Photo/description estimate',
+}
 
 const PULL_TO_NEW = 110 // px of pull-down on the result screen that starts a new pickup
 
@@ -103,6 +115,10 @@ export default function App() {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [correction, setCorrection] = useState<Tier | null>(null)
   const [log, setLog] = useState<LogEntry[]>(loadLog)
+  // Downloaded auction catalogs (IndexedDB), used to check scanned lots and size them.
+  const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({})
+  useEffect(() => { loadCatalogs().then(setCatalogs) }, [])
+  const catalogIndex = useMemo(() => indexCatalogs(Object.values(catalogs)), [catalogs])
   const [spot, setSpot] = useState<string | null>(loadSpotCheck)
   const [spotStep, setSpotStep] = useState<'ask' | 'other'>('ask')
   const [modal, setModal] = useState<Modal | null>(null)
@@ -115,12 +131,22 @@ export default function App() {
   const [pull, setPull] = useState(0)
   const pullStart = useRef<number | null>(null)
   const noteTimer = useRef<ReturnType<typeof setTimeout>>()
+  const lastSnap = useRef<ReturnType<typeof snapToCatalog> | null>(null)
 
   const [showLoad, setShowLoad] = useState(false)
   const [picked3d, setPicked3d] = useState<string | null>(null)
   const [showPerson, setShowPerson] = useState(true)
 
-  const p = useMemo(() => plan(lots, overrides), [lots, overrides])
+  // Confident catalog sizes replace keyword guesses in the recommendation.
+  const catalogSizes = useMemo(() => {
+    const out: Record<string, CatalogSize> = {}
+    for (const l of lots) {
+      const e = enrichedFor(l, catalogs)
+      if (e && e.sources[0]?.kind !== 'keyword') out[l.id] = { size: e.sizeClass, confidence: e.confidence, source: e.sources[0].kind }
+    }
+    return out
+  }, [lots, catalogs])
+  const p = useMemo(() => plan(lots, overrides, catalogSizes), [lots, overrides, catalogSizes])
   const hasLots = lots.length > 0
 
   // The order packed onto the recommended equipment (src/pack.ts). Cheap, so it always runs:
@@ -130,12 +156,17 @@ export default function App() {
     const d = DECKS[p.tier]
     const spec: DeckSpec = p.tier === 'pallet' ? PALLET
       : { l: d.l, w: d.w, overhang: d.overhang, maxStack: d.h, support: RULES.pallet.support, longFlag: RULES.pallet.longFlag }
-    const { boxes, lot } = boxesFor(lots)
+    const { boxes, lot } = boxesFor(lots, undefined, l => {
+      const e = enrichedFor(l, catalogs)
+      return e?.dims ? { dims: e.dims, weightLb: e.weightLb, confidence: e.confidence } : undefined
+    })
     const r = packLoad(boxes, spec)
     const lotById = Object.fromEntries(lots.map(l => [l.id, l]))
     const capped = lots.reduce((a, l) => a + l.qty, 0) > boxes.length // very big orders are only partly drawn
-    return { d, spec, r, lot, lotById, boxes, capped, unplaced: boxes.filter(b => r.unplaced.includes(b.id)) }
-  }, [p.tier, lots, hasLots])
+    // With a catalog loaded, sizes below the confidence bar are drawn dashed.
+    const lowConf = new Set(Object.keys(catalogs).length ? boxes.filter(b => (b.confidence ?? 0) < FUSE.confidentAt).map(b => b.id) : [])
+    return { d, spec, r, lot, lotById, boxes, capped, lowConf, unplaced: boxes.filter(b => r.unplaced.includes(b.id)) }
+  }, [p.tier, lots, hasLots, catalogs])
   // Pallet count from the packer; points/40 only when the packer couldn't see every box.
   const pallets = p.tier === 'pallet' && load && !load.capped ? load.r.units : p.pallets
   const pickedLot = picked3d && load ? load.lotById[load.lot[picked3d]] : undefined
@@ -158,7 +189,11 @@ export default function App() {
     const next = [...pages]
     const idx = target ?? next.length
     next[idx] = text
-    const parsed = parseLots(next.filter(Boolean).join('\n'))
+    // Every scanned lot must exist in the downloaded catalogs (when any are loaded): near
+    // misses snap to the right lot, numbers that match nothing are dropped.
+    const snap = snapToCatalog(parseLots(next.filter(Boolean).join('\n')), catalogIndex)
+    const parsed = snap.kept
+    lastSnap.current = snap
     const fresh = parsed.filter(l => !lots.some(x => x.id === l.id) && !dismissed.has(l.id))
     if (!fresh.length && target === undefined) return 0 // same page still in view: ignore
     setPages(next)
@@ -168,16 +203,22 @@ export default function App() {
     return fresh.length
   }
 
+  const snapNote = () => {
+    const s = lastSnap.current
+    if (!s || (!s.snapped.length && !s.dropped.length)) return ''
+    return (s.snapped.length ? ` · fixed ${s.snapped.length}` : '') + (s.dropped.length ? ` · ignored ${s.dropped.length} not in catalog` : '')
+  }
+
   const onCapture = (c: Capture) => {
     if (scanning) {
       if (!c.lots.length) { setScanMsg('No lots found. Move closer, add light, hold the sheet flat.'); return }
       const added = addPage(c.text, c.lines, retake ?? undefined)
       setRetake(null); setScanMsg('')
       setScanning(false); setTab('scan'); go('result')
-      showNote(added ? `+${plural(added, 'lot')}` : 'No new lots on that page')
+      showNote((added ? `+${plural(added, 'lot')}` : 'No new lots on that page') + snapNote())
     } else {
       const added = addPage(c.text, c.lines)
-      if (added) showNote(`+${plural(added, 'lot')}`)
+      if (added) showNote(`+${plural(added, 'lot')}` + snapNote())
     }
   }
 
@@ -301,6 +342,7 @@ export default function App() {
   }
 
   const today = log.filter(e => isToday(e.ts)).reverse()
+  const metrics = useMemo(() => sourceMetrics(log), [log])
   const decided = log.filter(isDecided)
   const misses = decided.filter(e => e.actual !== e.predicted).reverse()
   const unconfirmed = log.length - decided.length
@@ -339,6 +381,8 @@ export default function App() {
         <button className="btn primary" onClick={() => setScanning(true)}>Scan Pick Sheet</button>
       </div>
       <button className="link entry-link small-link" onClick={typeInstead}>Can’t scan?</button>
+
+      <CatalogPanel catalogs={catalogs} onChange={setCatalogs} />
 
       <div className="group-header">Today</div>
       <div className="group">
@@ -451,6 +495,7 @@ export default function App() {
                     longFlag={load.spec.longFlag}
                     label={id => load.lotById[load.lot[id]]?.lot ?? id}
                     selected={picked3d}
+                    lowConf={load.lowConf}
                     onSelect={setPicked3d}
                     person={showPerson}
                     description={`${plural(load.r.units, p.tier === 'pallet' ? 'pallet' : 'cart')} with ${plural(load.r.boxes.length, 'box')}${load.unplaced.length ? `, ${load.unplaced.length} won't fit` : ''}`}
@@ -459,7 +504,15 @@ export default function App() {
               </Boundary>
               <p className="load-caption" aria-live="polite">
                 {pickedLot
-                  ? <><b>Lot {pickedLot.lot}</b> · {pickedLot.text || '(no title)'}</>
+                  ? <><b>Lot {pickedLot.lot}</b> · {pickedLot.text || '(no title)'}{(() => {
+                      const e = enrichedFor(pickedLot, catalogs)
+                      if (!e) return null
+                      const top = e.sources[0]
+                      return <span className="secondary"><br />Size from {SOURCE_LABEL[top.kind] ?? top.kind} ({Math.round(e.confidence * 100)}%)
+                        {top.evidence?.length ? ` · ${top.evidence.slice(0, 2).join('; ')}` : ''}
+                        {e.sources.length > 1 ? ` · also: ${e.sources.slice(1).map(x => SOURCE_LABEL[x.kind] ?? x.kind).join(', ')}` : ''}
+                        {e.flags.length ? ` · ⚠ ${e.flags.join(', ')}` : ''}</span>
+                    })()}</>
                   : <>{load.d.label}, about {load.spec.l}×{load.spec.w} in. {load.r.units > 1 ? `${plural(load.r.units, p.tier === 'pallet' ? 'pallet' : 'cart')}, side by side. ` : ''}
                     {load.unplaced.length ? `${plural(load.unplaced.length, 'box')} won’t fit at all (red).` : `All ${plural(load.r.boxes.length, 'box')} fit.`}</>}
               </p>
@@ -574,6 +627,24 @@ export default function App() {
         </button>
       </div>
       <div className="group-footer">One row per lot. No customer info is included.</div>
+
+      <div className="group-header">Size sources</div>
+      <div className="group">
+        {metrics.length === 0 ? <div className="cell secondary">No logged lots yet.</div> : metrics.map(m => (
+          <div key={m.src} className="cell">
+            <div className="cell-body">
+              <div>{SOURCE_LABEL[m.src] ?? m.src}</div>
+              <div className="sub">
+                {Math.round(m.share * 100)}% of lots · {m.meanConf === null ? 'no confidence' : `avg confidence ${Math.round(m.meanConf * 100)}%`}
+              </div>
+            </div>
+            <span className="detail">{Math.round(m.correctionRate * 100)}% corrected</span>
+          </div>
+        ))}
+      </div>
+      <div className="group-footer">Corrected = you changed the size of a lot. Lower is better.</div>
+
+      <CatalogAdmin />
 
       <div className="group spaced">
         <button

@@ -28,7 +28,14 @@ export interface SizedLot extends Lot {
   reason: string
   confident: boolean
   maxDimIn?: number
+  source?: string     // where the size came from: "keyword", or a catalog source like "package"
+  estimated?: Size    // the size before the picker corrected it
+  sourceConfidence?: number
 }
+
+// A confident size for a lot from the auction catalog (src/enrich), used instead of keywords.
+export interface CatalogSize { size: Size; confidence: number; source: string }
+export const CATALOG_CONFIDENT = 0.6
 
 export interface Plan {
   tier: Tier
@@ -349,12 +356,17 @@ export function sizeLot(lot: Lot): SizedLot {
 
 // ---------- recommendation ----------
 
-export function plan(lots: Lot[], overrides: Record<string, Size> = {}): Plan {
+export function plan(lots: Lot[], overrides: Record<string, Size> = {}, catalog: Record<string, CatalogSize> = {}): Plan {
   const items = lots.map(l => {
-    const s = sizeLot(l)
+    let s: SizedLot = { ...sizeLot(l), source: 'keyword', sourceConfidence: 0.3 }
+    const c = catalog[l.id]
+    if (c && c.confidence >= CATALOG_CONFIDENT) {
+      s = { ...s, size: c.size, points: RULES.points[c.size] * l.qty, confident: true, source: c.source, sourceConfidence: c.confidence,
+        reason: `catalog: ${c.source} (${Math.round(c.confidence * 100)}%)${l.qty > 1 ? ` · qty ${l.qty}` : ''}` }
+    }
     const o = overrides[l.id]
     return o && o !== s.size
-      ? { ...s, size: o, points: RULES.points[o] * l.qty, reason: `set by you (was ${s.size})`, confident: true }
+      ? { ...s, size: o, points: RULES.points[o] * l.qty, reason: `set by you (was ${s.size})`, confident: true, estimated: s.size }
       : s
   })
   const points = items.reduce((a, i) => a + i.points, 0)

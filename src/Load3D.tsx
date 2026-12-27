@@ -2,7 +2,8 @@
 // Lazy-loaded (three.js is big). Plain look: cardboard boxes with thin dark edges and the lot
 // number on top; an unfinished-wood pallet; a gray 5'9" person for scale. Long items that
 // overhang more than the limit get an amber edge. Drag to rotate; tap a box to name it.
-import { useLayoutEffect, useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import { BoxGeometry, EdgesGeometry, type LineSegments } from 'three'
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Edges, Html, OrbitControls } from '@react-three/drei'
 import type { Box } from './fit'
@@ -25,6 +26,7 @@ export interface Load3DProps {
   longFlag: number
   label: (boxId: string) => string
   selected?: string | null
+  lowConf?: Set<string>   // box ids whose size is a low-confidence guess: drawn with a dashed outline
   onSelect?: (boxId: string | null) => void
   person?: boolean
   height?: number
@@ -93,10 +95,22 @@ function Person() {
   )
 }
 
-function BoxMesh({ b, base, color, edge, label, onSelect, selected, showLabel = true }: {
+// Dashed box outline for sizes the app isn't confident about.
+function DashedEdges({ l, w, h, color }: { l: number; w: number; h: number; color: string }) {
+  const ref = useRef<LineSegments>(null)
+  const geo = useMemo(() => new EdgesGeometry(new BoxGeometry(l * S - 0.015, h * S - 0.015, w * S - 0.015)), [l, w, h])
+  useLayoutEffect(() => { ref.current?.computeLineDistances() }, [geo])
+  return (
+    <lineSegments ref={ref} geometry={geo}>
+      <lineDashedMaterial color={color} dashSize={0.18} gapSize={0.12} />
+    </lineSegments>
+  )
+}
+
+function BoxMesh({ b, base, color, edge, label, onSelect, selected, showLabel = true, dashed = false }: {
   b: { id: string; x: number; y: number; z: number; l: number; w: number; h: number }
   base: number; color: string; edge: string; label: string
-  onSelect?: (id: string | null) => void; selected: boolean; showLabel?: boolean
+  onSelect?: (id: string | null) => void; selected: boolean; showLabel?: boolean; dashed?: boolean
 }) {
   const click = (e: ThreeEvent<MouseEvent>) => {
     if (e.delta > 4) return // that was a drag, not a tap
@@ -106,8 +120,8 @@ function BoxMesh({ b, base, color, edge, label, onSelect, selected, showLabel = 
   return (
     <mesh position={pos(b.x + b.l / 2, b.y + b.w / 2, base + b.z + b.h / 2)} onClick={click}>
       <boxGeometry args={[b.l * S - 0.015, b.h * S - 0.015, b.w * S - 0.015]} />
-      <meshLambertMaterial color={selected ? '#F3E3C8' : color} />
-      <Edges color={selected ? '#000000' : edge} />
+      <meshLambertMaterial color={selected ? '#F3E3C8' : color} transparent={dashed} opacity={dashed ? 0.75 : 1} />
+      {dashed && !selected ? <DashedEdges l={b.l} w={b.w} h={b.h} color={edge} /> : <Edges color={selected ? '#000000' : edge} />}
       {(showLabel || selected) && <Html center position={[0, (b.h * S) / 2 + 0.04, 0]} className={`box-label ${edge === AMBER ? 'long' : edge === RED ? 'bad' : ''}`}>
         {label}
       </Html>}
@@ -116,7 +130,7 @@ function BoxMesh({ b, base, color, edge, label, onSelect, selected, showLabel = 
 }
 
 export default function Load3D(props: Load3DProps) {
-  const { deck, kind, units, boxes, unplaced, longFlag, label, selected, onSelect, person = true, height = 260, description } = props
+  const { deck, kind, units, boxes, unplaced, longFlag, label, selected, onSelect, lowConf, person = true, height = 260, description } = props
   const base = DECK_H[kind]
   const pitch = deck.w + UNIT_GAP // units sit side by side along y
 
@@ -155,7 +169,7 @@ export default function Load3D(props: Load3DProps) {
             <group key={u} position={pos(0, u * pitch, 0)}>
               {kind === 'pallet' ? <Pallet l={deck.l} w={deck.w} /> : <CartDeck l={deck.l} w={deck.w} />}
               {boxes.filter(b => b.unit === u).map((b, i) => (
-                <BoxMesh key={b.id} b={b} base={base} label={label(b.id)} onSelect={onSelect} selected={selected === b.id} showLabel={!covered.has(b.id)}
+                <BoxMesh key={b.id} b={b} base={base} label={label(b.id)} onSelect={onSelect} selected={selected === b.id} showLabel={!covered.has(b.id)} dashed={!!lowConf?.has(b.id)}
                   color={CARDBOARD[i % CARDBOARD.length]} edge={b.long && b.overhang > longFlag ? AMBER : '#5A4630'} />
               ))}
             </group>

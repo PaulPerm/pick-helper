@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { lotContext, needsCheck, parseLots, plan, suggestLotCandidates } from './engine'
 import { checkLots, type OcrLine } from './ocrcheck'
-import { answerEntry, isDecided, makeLogEntry, shouldSpotCheck, toCsv } from './log'
+import { answerEntry, isDecided, makeLogEntry, shouldSpotCheck, sourceMetrics, toCsv } from './log'
 
 const line = (text: string, firstConf: number): OcrLine => {
   const [first, ...rest] = text.split(' ')
@@ -89,5 +89,16 @@ describe('exception-based feedback', () => {
   it('spot-checks about 1 in 10', () => {
     expect(shouldSpotCheck(() => 0.05)).toBe(true)
     expect(shouldSpotCheck(() => 0.5)).toBe(false)
+  })
+})
+
+describe('size source metrics', () => {
+  it('reports share, mean confidence and correction rate per source', () => {
+    const lot = (src: string, conf: number, corrected: boolean) => ({ lot: '1', size: 'M' as const, guessed: false, corrected, title: '', src, conf })
+    const e = { ts: '', predicted: 'flat' as const, actual: null, points: 0, note: '', lots: [lot('package', 0.95, false), lot('package', 0.95, true), lot('keyword', 0.3, true), lot('keyword', 0.3, false)] }
+    const m = sourceMetrics([e])
+    expect(m.find(x => x.src === 'package')).toMatchObject({ lots: 2, share: 0.5, correctionRate: 0.5 })
+    expect(m.find(x => x.src === 'package')!.meanConf).toBeCloseTo(0.95)
+    expect(m.find(x => x.src === 'keyword')!.meanConf).toBeCloseTo(0.3)
   })
 })

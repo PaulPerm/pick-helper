@@ -290,3 +290,4 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
 .load-caption.amber { color: #9A5B00; font-weight: 600; }
 .split-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .box-label.long { color: #9A5B00; border-color: #C77700; }
+.field.inline { padding: 0; flex: 1; min-width: 0; }

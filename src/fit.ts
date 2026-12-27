@@ -1,6 +1,6 @@
 // "Will it fit?": estimate a box per lot and pack the boxes into a vehicle's cargo area.
 // Pure logic, no UI. All sizes are inches. Estimates are rough by design.
-import { dimsInches, sizeLot, type Lot, type Size } from './engine'
+import { dimsInches, sizeLot, type Lot, type Size } from './engine.js'
 
 // ---------- config ----------
 
@@ -49,7 +49,12 @@ export interface Box {
   l: number; w: number; h: number   // l >= w >= h
   weightLb?: number
   source: BoxSource // listing = full l×w×h given; title = partial dims; size-class = default
+  confidence?: number // from the catalog enrichment when available (keyword boxes ~0.3)
+  catalog?: boolean   // dims came from the catalog enrichment
 }
+
+// Real dims for a lot from the auction catalog (src/enrich), when known.
+export type CatalogDims = (l: Lot) => { dims: { l: number; w: number; h: number }; weightLb?: number; confidence: number } | undefined
 
 const desc = (a: number[]) => [...a].sort((x, y) => y - x)
 
@@ -188,11 +193,15 @@ export const MAX_PREVIEW_BOXES = 60
 
 // One box per unit: a lot with qty 3 becomes 3 boxes ("1338", "1338#2", "1338#3").
 // `lot` maps each box id back to its lot id. Capped so huge orders stay fast to draw.
-export function boxesFor(lots: Lot[], max = MAX_PREVIEW_BOXES): { boxes: Box[]; lot: Record<string, string> } {
+// Packing uses catalog dims when their confidence is >= 0.6, else the size-class/title box.
+export function boxesFor(lots: Lot[], max = MAX_PREVIEW_BOXES, catalogDims?: CatalogDims): { boxes: Box[]; lot: Record<string, string> } {
   const boxes: Box[] = []
   const lot: Record<string, string> = {}
   for (const l of lots) {
-    const b = { ...estimateBox(l), id: l.id }
+    const c = catalogDims?.(l)
+    const b: Box = c && c.confidence >= 0.6
+      ? { id: l.id, title: l.text, ...c.dims, weightLb: c.weightLb, source: 'listing', confidence: c.confidence, catalog: true }
+      : { ...estimateBox(l), id: l.id, confidence: c?.confidence }
     for (let i = 1; i <= Math.max(1, l.qty) && boxes.length < max; i++) {
       const id = i === 1 ? l.id : `${l.id}#${i}`
       boxes.push({ ...b, id })
