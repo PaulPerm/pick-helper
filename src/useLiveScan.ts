@@ -4,7 +4,7 @@
 // Frames only ever live in memory; nothing is stored or uploaded.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { parseLots, type Lot } from './engine'
-import { lotsKey, nextCapture } from './capture'
+import { countHammerRows, frameReady, lotsKey, nextCapture, rowsBelow } from './capture'
 import { pageText } from './columns'
 import { createLotWorker, createOcrWorker, cropScaled, toGrayCanvas, type OcrWorker } from './ocr'
 import { linesOf, type OcrLine } from './ocrcheck'
@@ -56,6 +56,8 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
   const prevKeyRef = useRef<string | null>(null)
   const lastKeyRef = useRef<string | null>(null) // don't re-capture the page that's still in view
   const manualRef = useRef(false)
+  const lotCountRef = useRef(0)   // lots read in the previous pass
+  const grewAtRef = useRef(0)     // when that count last went up
   const photoRef = useRef(false)
   const startingRef = useRef(false)
   const onCaptureRef = useRef(onCapture)
@@ -181,7 +183,17 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
           }
           const res = nextCapture(prevKeyRef.current, lots, data.confidence)
           prevKeyRef.current = res.candidate
-          if (res.capture && res.candidate !== lastKeyRef.current) {
+          // Track when the number of lots last grew, so capture waits for the frame to settle.
+          const now = performance.now()
+          if (lots.length > lotCountRef.current) grewAtRef.current = now
+          lotCountRef.current = lots.length
+          const ready = frameReady({
+            lots: lots.length,
+            hammerRows: countHammerRows(data.lines),
+            rowsBelowSingle: lots.length === 1 ? rowsBelow(data.lines, lots[0].lot) : 0,
+            msSinceGrowth: now - grewAtRef.current,
+          })
+          if (res.capture && ready && res.candidate !== lastKeyRef.current) {
             lastKeyRef.current = res.candidate
             prevKeyRef.current = null
             setRead('looking')
@@ -220,7 +232,7 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
   return {
     camera, read, stream, pct, attach, readPhoto,
     shutter: () => { manualRef.current = true },
-    resetPage: () => { prevKeyRef.current = null; lastKeyRef.current = null },
+    resetPage: () => { prevKeyRef.current = null; lastKeyRef.current = null; lotCountRef.current = 0 },
     retryCamera: () => { setCamera('off'); startCamera() },
   }
 }

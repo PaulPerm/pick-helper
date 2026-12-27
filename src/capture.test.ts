@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lotsKey, nextCapture } from './capture'
+import { countHammerRows, frameReady, lotsKey, nextCapture, rowsBelow } from './capture'
 import { parseLots } from './engine'
 
 const lots = (s: string) => parseLots(s)
@@ -36,5 +36,27 @@ describe('auto-capture rule', () => {
     expect(lotsKey(lots('22r'))).toBeNull()
     expect(lotsKey(lots('22r Chrome shelving'))).toBe('22r')
     expect(lotsKey(lots('22r\n1076'))).toBe('1076,22r')
+  })
+})
+
+describe('auto-capture guard (never just the first row)', () => {
+  const ok = { lots: 5, hammerRows: 5, rowsBelowSingle: 0, msSinceGrowth: 900 }
+  it('captures a settled, complete frame', () => expect(frameReady(ok)).toBe(true))
+  it('waits while fewer lots than Hammer Price rows are read', () => expect(frameReady({ ...ok, lots: 1 })).toBe(false))
+  it('waits 600 ms after a new lot appears', () => expect(frameReady({ ...ok, msSinceGrowth: 300 })).toBe(false))
+  it('never captures a single lot with more rows below it', () => {
+    expect(frameReady({ lots: 1, hammerRows: 0, rowsBelowSingle: 2, msSinceGrowth: 900 })).toBe(false)
+    expect(frameReady({ lots: 1, hammerRows: 1, rowsBelowSingle: 0, msSinceGrowth: 900 })).toBe(true)
+  })
+  it('counts Hammer Price lines and lot-like rows below a single lot', () => {
+    const w = (text: string, y: number) => ({ text, bbox: { y0: y, y1: y + 20 } })
+    const lines = [
+      { text: '64pp Eyeshade', words: [w('64pp', 100), w('Eyeshade', 100)] },
+      { text: 'Hammer Price $1.00', words: [w('Hammer', 125)] },
+      { text: '66pp Tote', words: [w('66pp', 160)] },
+      { text: 'Hammer Price $2.00', words: [w('Hammer', 185)] },
+    ]
+    expect(countHammerRows(lines)).toBe(2)
+    expect(rowsBelow(lines, '64pp')).toBe(1)
   })
 })

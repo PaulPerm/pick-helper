@@ -28,7 +28,8 @@ export interface ColumnParse { layout: Layout; rows: Row[]; text: string }
 
 export const COLUMN_PAD = 15 // px tolerance around a column's edges
 const LOT_TOKEN = /^\d{1,5}[a-z]{0,2}$/i
-const FOOTER = /lot total|hammer price|buyer'?s premium|tax total|subtotal|balance\s*(due|[:$])|settlement|receipt|amount due|grand total/i
+// Lines that only appear once, after the last lot. (Not "Hammer Price": that repeats per lot.)
+const FOOTER = /lot total|tax total|subtotal|balance\s*(due|[:$])|settlement|receipt|amount due|grand total|total due/i
 
 const clean = (s: string) => s.replace(/[^0-9a-z#]/gi, '')
 // A lot number as printed: "1076", "225r", "64pp" (a trailing period/comma from OCR is allowed).
@@ -130,14 +131,19 @@ export function parseColumns(lines: OcrLine[]): ColumnParse | null {
   }
   // wordsOf() copies words but keeps their bbox objects, so match header words by bbox.
   const headerBox = new Set([...headerLines].flatMap(l => l.words.map(w => w.bbox)))
-  // Footer lines (totals etc.) end the last row so they are not glued onto it, and no lot
-  // can start below the first one.
-  const stops = lines.filter(l => FOOTER.test(l.text) || (isJunkLine(l.text) && !/^\s*lot\s*#/i.test(l.text)))
+  const junkBox = new Set<unknown>()
+  // End-of-table lines (Lot Total, Subtotal, Balance Due...) end the last row and no lot can
+  // start below them. Per-lot receipt lines ("Hammer Price $12.00" under EVERY lot, "Buyer's
+  // Premium") must NOT end the table: they are only left out of the row text.
+  const stops = lines.filter(l => FOOTER.test(l.text))
     .map(lineBox).filter((b): b is { y0: number; y1: number } => !!b && below(b.y0)).map(b => b.y0)
   const footerY = stops.length ? Math.min(...stops) : Infinity
+  for (const l of lines) {
+    if (!FOOTER.test(l.text) && isJunkLine(l.text) && !isAuctionHeaderLine(l.text)) for (const w of l.words) junkBox.add(w.bbox)
+  }
 
   for (const w of words) {
-    if (!below(cy(w)) || headerBox.has(w.bbox) || w.bbox.y0 >= footerY) continue
+    if (!below(cy(w)) || headerBox.has(w.bbox) || junkBox.has(w.bbox) || w.bbox.y0 >= footerY) continue
     if (inRange(w.bbox.x0, layout.lot) && isLotToken(w.text)) starts.push({ y: w.bbox.y0, token: w })
   }
   // Header lines above the table (e.g. "1120 HOME IMPROVEMENT" above "Lot #") are kept too.
@@ -160,7 +166,7 @@ export function parseColumns(lines: OcrLine[]): ColumnParse | null {
     const title: PageWord[] = [], desc: PageWord[] = []
     let qty: number | undefined
     for (const w of words) {
-      if (w === tok || headerBox.has(w.bbox) || cy(w) < top || cy(w) >= bottom) continue
+      if (w === tok || headerBox.has(w.bbox) || junkBox.has(w.bbox) || cy(w) < top || cy(w) >= bottom) continue
       const x = cx(w)
       if (inRange(w.bbox.x0, layout.lot)) {
         // A suffix OCR split off the number ("225" "r") sits right next to it.

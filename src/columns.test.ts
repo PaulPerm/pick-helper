@@ -102,3 +102,22 @@ describe('lot tokens', () => {
     expect(parseLots(pageText({ text: '', lines })).map(l => l.lot)).toEqual(['22r'])
   })
 })
+
+describe('per-lot "Hammer Price" lines (phone bug: only the first lot was read)', () => {
+  it('reads every lot when each row has a Hammer Price line under it', () => {
+    const lines = sheet([
+      [40, 100, 'Lot #'], [140, 100, 'Title'], [420, 100, 'Description'], [700, 100, 'Qty'], [780, 100, 'Charge'],
+      [40, 140, '64pp'], [140, 140, 'Eclipse Blackout Eyeshade'], [700, 140, '1'], [780, 140, '$1.00'],
+      [140, 165, 'Hammer Price $1.00'],
+      [40, 200, '66pp'], [140, 200, 'Moving Tote Bag'], [700, 200, '1'], [780, 200, '$2.00'],
+      [140, 225, 'Hammer Price $2.00'],
+      [40, 260, '68pp'], [140, 260, 'Smoke Detector'], [700, 260, '1'], [780, 260, '$3.00'],
+      [140, 285, 'Hammer Price $3.00'],
+      [420, 330, 'Lot Total'], [780, 330, '$6.00'],
+      [40, 360, '99'], [140, 360, 'not a lot (below the total)'],
+    ])
+    const p = parseColumns(lines)!
+    expect(parseLots(p.text).map(l => l.lot)).toEqual(['64pp', '66pp', '68pp'])
+    expect(p.text).not.toMatch(/Hammer/)
+  })
+})
