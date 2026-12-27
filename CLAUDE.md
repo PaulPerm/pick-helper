@@ -1,0 +1,143 @@
+# SeeMyPallets (pick-helper)
+
+Phone web app for picking orders at the Rockey Auctions warehouse. The picker scans a printed
+pick sheet; the app reads the lot numbers and titles, sizes each lot, and recommends what to
+bring: **By hand / U-cart / Flat cart / Pallet**, with a pick list in walking order and a 3D
+preview of how the load stacks on a pallet.
+
+Vite + React 18 + TypeScript, Vitest. Deployed on Vercel from `main`. OCR runs on the phone
+(tesseract.js); the only server code is the optional catalog API in `api/`.
+
+## Rules (always)
+
+- **Privacy: never store, log, upload or commit customer names, emails, phones or addresses.**
+  Pick sheets contain buyer details; only lot numbers, titles, qty and auction header lines are
+  kept (`src/columns.ts` drops everything else above the header row). Photos are never stored or
+  uploaded. Catalog data (lot, title, description, image URL) is the only thing sent to the server.
+- API keys live only in Vercel env vars, never in client code or git (`.env*` is ignored).
+- Never call HiBid or any paid API per scan. Paid stages run only from the admin "Prepare
+  auction" action, behind flags, and every result is cached.
+- `npm test` at 100% (including the known-orders score) and `npm run build` passing before any commit.
+- Small changes. Once tests and build pass, commit and push to `main`.
+
+## Commands
+
+```
+npm install
+npm run dev      # vite --host, open on a phone on the same Wi-Fi
+npm test         # vitest run; prints "Score: N/N" for known orders in data/ground_truth.csv
+npm run build    # tsc (app) + tsc -p tsconfig.api.json (server) + vite build
+```
+
+Check the "Test Files" count as well as the test count: a test file that fails to parse can be
+skipped silently. Edit regexes with the Edit tool, not sed/heredocs (backslashes get eaten).
+
+## Suffix legend
+
+A lot number is digits plus an optional suffix (`1607w`). The suffix is where it lives
+(`SUFFIX_ZONE` in `src/engine.ts`); the pick list is ordered by `ZONE_ORDER`.
+
+| Suffix | Zone | Notes |
+|---|---|---|
+| `r`, `t`, `b` | Rack (inside) | `t`/`b` on TOOL & BATTERY sheets, `r` on HOME IMPROVEMENT |
+| `pp` | Pre-pick | |
+| none | Floor (inside) | |
+| `w` | Wall (inside) | |
+| `s` | Skid (inside) | Confirmed skid lot: always XL, the catalog never shrinks it |
+| `c` | Skid (inside) | Unconfirmed: sized normally, marked as a guess |
+| `o` | Outside floor | |
+| `ow` | Outside wall | |
+| `os` | Outside skid | Confirmed skid lot: always XL |
+
+OCR often reads a trailing suffix as a digit (`225r`→`2251`, `777o`→`7770`); see
+`suggestLotCandidates`, and the 0→o / 5→s fix in `parseLots`, which needs evidence.
+
+## Sizes and tier rules
+
+Each lot gets a size S / M / L / XL (`sizeLot`): first matching `KEYWORDS` rule (with `not`
+exclusions), bumped up by dimensions in the title (`dimsInches`), else a default for its zone
+(marked not confident). Points per item: **S 1, M 2, L 8, XL 20**, times qty.
+
+`plan()` picks the tier, first match wins (all numbers in `RULES`):
+
+1. No items → By hand
+2. Any XL → Pallet
+3. 3+ L items → Pallet
+4. Total ≥ 22 pts → Pallet
+5. Any L, or total ≥ 12 pts → Flat cart
+6. All S and total ≤ 2 pts → By hand
+7. Otherwise → U-cart
+
+Pallet count ≈ ceil(points / 40). A confident catalog size (≥ 0.6) replaces the keyword size,
+except for `s`/`os` lots. A size the picker sets by hand beats both.
+
+## Data flow
+
+```
+camera ─► scan ─► parse ─► catalog snap ─► size ─► pack ─► result screen
+```
+
+1. **Scan**: `src/useLiveScan.ts` (shared camera and tesseract workers), `src/Scanner.tsx`,
+   `src/ScanStrip.tsx`, `src/ocr.ts`. Auto-capture (`src/capture.ts`) fires when the same lot
+   set is read twice with conf ≥ 60 and `frameReady` holds (every Hammer Price row has its lot, 600 ms
+   settle). A second worker re-reads lot numbers as a single line (`refine`).
+2. **Parse**: `src/columns.ts` uses tesseract word boxes to find the Lot# / Title / Qty
+   columns (strict lot tokens, stops at footer totals, per-lot price lines skipped), then
+   `pageText` → `parseLots` in `src/engine.ts` (auction headers, qty, junk lines, suffix fixes).
+   `src/ocrcheck.ts` flags low-confidence lots for a "Check" tag.
+3. **Catalog snap**: `src/enrich/snap.ts` `snapToCatalog` corrects misread lot numbers to the
+   nearest catalog lot whose title matches, and ignores lots that aren't in the catalog. Catalogs live in
+   IndexedDB on the phone (`src/catalog.ts`), downloaded once per auction, so it works offline.
+4. **Size**: `sizeLot` + `plan` (above), with catalog sizes from `enrichedFor`.
+5. **Pack**: `src/pack.ts` `packLoad` packs pallets in layers (48×40 GMA pallet, 3 in overhang, 60 in
+   stack, 70% support, long items centered and flagged if they overhang > 6 in). Box sizes come from
+   `src/fit.ts` `boxesFor` (catalog dims when confident, else estimated from the title).
+   `src/Load3D.tsx` renders it (lazy three.js; low-confidence boxes get dashed edges).
+
+`src/App.tsx` wires the screens (Pickup, Result, Bring, Log). `src/log.ts` records outcomes and
+size sources for CSV export.
+
+### Catalog enrichment (server, optional)
+
+Admin uploads a catalog CSV (lot, title, description, image) under Log → Catalog tools, then
+taps "Prepare auction":
+
+- `api/catalog.ts`: GET is public (the phone downloads a catalog); POST uploads a CSV (admin).
+- `api/enrich.ts`: POST prepares an auction; GET collects a pending batch. It runs these stages:
+  - free text extraction (`src/enrich/text.ts`: package dims .95, assembled + weight .75,
+    assembled .7, title .6)
+  - spec lookup by model/UPC (`api/_lib/spec.ts`, SerpApi, `SPEC_LOOKUP_ENABLED`)
+  - Claude Message Batches estimate (`api/_lib/vision.ts`, `VISION_ENABLED`)
+  - `src/enrich/fuse.ts`, which combines the results into one size with a confidence score
+- Storage: Upstash Redis REST (`api/_lib/kv.ts`, either `KV_*` or `UPSTASH_REDIS_REST_*` vars).
+- Admin auth: `x-admin-token` header must equal `ADMIN_TOKEN`.
+- Server-reachable imports use explicit `.js` extensions (ESM on Vercel).
+
+All env vars are listed in `.env.example`.
+
+## Test data
+
+- `data/ground_truth.csv`: known orders (order id, auction, lot, title, model, equipment), no
+  customer data. Drives the score in `src/engine.test.ts`.
+- `data/sample-catalog-1120.csv`: 55-lot stand-in catalog built from ground truth (titles and
+  model numbers only, no real descriptions).
+- Keep any real pick-sheet PDF out of git; commit only cropped table images with buyer info removed.
+
+## Known untested / not done
+
+- **Catalog server has never run on real Vercel.** Upload, prepare and download are covered only
+  by `api/api.test.ts` with a fake KV store.
+- **Paid stages have never been run:** spec lookup (SerpApi) and the Claude batch with photos
+  (`sharp` resize).
+- **HiBid fetch is a stub** (`api/_lib/hibid.ts` throws). It stays off until there is permission and a real request shape.
+- **Real catalog descriptions** have not been tested; the sample catalog has titles and model numbers only.
+- **Cart deck sizes** in `src/fit.ts` `DECKS` (U-cart 48×18, flat 48×24) are guesses, not
+  measured.
+- **Multi-page PDF scan bug repro** is blocked until there's a PDF; auto-capture on a real
+  multi-page sheet hasn't been verified.
+- **Not started:**
+  - scan speed work
+  - "Will it fit?" Steps 2–3
+  - hardening Phases 2–4
+  - OCR accuracy Phases 2–4
+  - scan-first Phase B (result screen)
