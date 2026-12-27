@@ -61,7 +61,11 @@ function weightOf(text: string): number | undefined {
 export function estimateBox(lot: Lot): Box {
   const text = lot.text
   const def = FIT.sizeClass[sizeLot(lot).size]
-  const dims = dimsInches(text)
+  // The same size can match twice ("24-36 x 80 in." gives 80 from "36 x 80" and from "80 in").
+  // Without an "A x B x C" in the title, a third dim that repeats one of the others is that echo.
+  const all = dimsInches(text)
+  const triple = /\d[^x×\d]*[x×]\s*\d[\d.]*[^x×\d]*[x×]\s*\d/i.test(text)
+  const dims = all.length >= 3 && !triple ? [...new Set(all)] : all
   const base = { id: lot.lot, title: text, weightLb: weightOf(text) }
   const box = (d: number[], source: BoxSource): Box => {
     const [l, w, h] = desc(d)

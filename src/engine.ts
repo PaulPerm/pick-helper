@@ -54,6 +54,14 @@ export const RULES = {
   // Highest lot number per auction, when known. A suffix-less lot above it that ends in
   // 0/5 is treated as an OCR misread of o/s (e.g. "7770" -> "777o"). Empty = unknown.
   auctionMaxLot: {} as Record<string, number>,
+  // Pallet loading (src/pack.ts). Inches.
+  pallet: {
+    l: 48, w: 40, h: 5.5,  // standard GMA pallet
+    overhang: 3,           // a box may stick out this far past each edge
+    longFlag: 6,           // long items may overhang more; flag anything past this
+    maxStack: 60,          // stack height above the deck
+    support: 0.7,          // a box on boxes needs this share of its base supported
+  },
 }
 
 // Words that make up an auction header line, e.g. "1120 HOME IMPROVEMENT", "1119 TOOL & BATTERY".

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useRef, useState, type TouchEvent } from 'react'
-import { parseLots, plan, SUFFIX_ZONE, ZONE_LABEL, type Lot, type Size, type Tier } from './engine'
+import { parseLots, plan, RULES, SUFFIX_ZONE, ZONE_LABEL, type Lot, type Size, type Tier } from './engine'
 import {
   answerEntry, isDecided, loadLog, loadSpotCheck, makeLogEntry, saveLog, saveSpotCheck,
   shouldSpotCheck, statusOf, toCsv, type LogEntry,
@@ -11,7 +11,8 @@ import Scanner from './Scanner'
 import ScanStrip from './ScanStrip'
 import LotEditor, { type LotDraft } from './LotEditor'
 import Boundary from './Boundary'
-import { boxesFor, DECKS, packOnDeck } from './fit'
+import { boxesFor, DECKS } from './fit'
+import { packLoad, PALLET, type DeckSpec } from './pack'
 
 // three.js is large: only load it when someone opens "Show load".
 const Load3D = lazy(() => import('./Load3D'))
@@ -116,20 +117,28 @@ export default function App() {
   const noteTimer = useRef<ReturnType<typeof setTimeout>>()
 
   const [showLoad, setShowLoad] = useState(false)
+  const [picked3d, setPicked3d] = useState<string | null>(null)
+  const [showPerson, setShowPerson] = useState(true)
 
   const p = useMemo(() => plan(lots, overrides), [lots, overrides])
   const hasLots = lots.length > 0
 
-  // Load preview: the recommended equipment's deck with this order's boxes packed on it.
-  // Only computed while "Show load" is open.
+  // The order packed onto the recommended equipment (src/pack.ts). Cheap, so it always runs:
+  // it also gives the real pallet count. The 3D view only loads when "Show load" is open.
   const load = useMemo(() => {
-    if (!showLoad || p.tier === 'hand') return null
-    const deck = DECKS[p.tier]
+    if (p.tier === 'hand' || !hasLots) return null
+    const d = DECKS[p.tier]
+    const spec: DeckSpec = p.tier === 'pallet' ? PALLET
+      : { l: d.l, w: d.w, overhang: d.overhang, maxStack: d.h, support: RULES.pallet.support, longFlag: RULES.pallet.longFlag }
     const { boxes, lot } = boxesFor(lots)
-    const r = packOnDeck(boxes, deck)
-    const lotNo = Object.fromEntries(lots.map(l => [l.id, l.lot]))
-    return { deck, r, lot, lotNo, boxes, unplaced: boxes.filter(b => r.unplaced.includes(b.id)) }
-  }, [showLoad, p.tier, lots])
+    const r = packLoad(boxes, spec)
+    const lotById = Object.fromEntries(lots.map(l => [l.id, l]))
+    const capped = lots.reduce((a, l) => a + l.qty, 0) > boxes.length // very big orders are only partly drawn
+    return { d, spec, r, lot, lotById, boxes, capped, unplaced: boxes.filter(b => r.unplaced.includes(b.id)) }
+  }, [p.tier, lots, hasLots])
+  // Pallet count from the packer; points/40 only when the packer couldn't see every box.
+  const pallets = p.tier === 'pallet' && load && !load.capped ? load.r.units : p.pallets
+  const pickedLot = picked3d && load ? load.lotById[load.lot[picked3d]] : undefined
   const onResult = !scanning && tab === 'scan' && screen === 'result' && hasLots
   const spotEntry = spot ? log.find(e => e.ts === spot && statusOf(e) === 'unconfirmed') : undefined
   const spotShowing = scanning && !!spotEntry
@@ -220,7 +229,7 @@ export default function App() {
   const clearPickup = () => {
     setPages([]); setLots([]); setDismissed(new Set()); setLotPage({}); setChecks({})
     setOverrides({}); setPicked(new Set()); setCorrection(null); setRetake(null)
-    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false)
+    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false); setPicked3d(null)
   }
 
   const cycleSize = (id: string, current: Size) => {
@@ -418,7 +427,7 @@ export default function App() {
 
       <div className="hero">
         <div className="hero-label">Bring</div>
-        <div className="hero-tier">{TIER_LABEL[p.tier]}{p.pallets > 1 ? ` ×${p.pallets}` : ''}</div>
+        <div className="hero-tier">{TIER_LABEL[p.tier]}{pallets > 1 ? ` ×${pallets}` : ''}</div>
         <div className="hero-reason">{p.reasons[0]}</div>
         {correction && <div className="hero-reason">You used: {TIER_LABEL[correction]}</div>}
       </div>
@@ -434,23 +443,32 @@ export default function App() {
               <Boundary fallback={<p className="load-msg">3D preview isn’t available on this device.</p>}>
                 <Suspense fallback={<p className="load-msg">Loading 3D…</p>}>
                   <Load3D
-                    cargo={load.deck}
-                    kind="deck"
-                    floorThickness={p.tier === 'pallet' ? 5 : 2}
-                    placements={load.r.placements}
+                    deck={load.spec}
+                    kind={p.tier === 'pallet' ? 'pallet' : 'cart'}
+                    units={load.r.units}
+                    boxes={load.r.boxes}
                     unplaced={load.unplaced}
-                    label={id => load.lotNo[load.lot[id]] ?? id}
-                    description={`${load.deck.label} with ${plural(load.boxes.length, 'box')}${load.unplaced.length ? `, ${load.unplaced.length} don't fit` : ''}`}
+                    longFlag={load.spec.longFlag}
+                    label={id => load.lotById[load.lot[id]]?.lot ?? id}
+                    selected={picked3d}
+                    onSelect={setPicked3d}
+                    person={showPerson}
+                    description={`${plural(load.r.units, p.tier === 'pallet' ? 'pallet' : 'cart')} with ${plural(load.r.boxes.length, 'box')}${load.unplaced.length ? `, ${load.unplaced.length} won't fit` : ''}`}
                   />
                 </Suspense>
               </Boundary>
-              <p className="load-caption">
-                {load.deck.label}, about {load.deck.l}×{load.deck.w} in. {load.r.fits
-                  ? `All ${plural(load.boxes.length, 'box')} fit.`
-                  : `${plural(load.unplaced.length, 'box')} won’t fit (red).`}
-                {p.pallets > 1 ? ` Shows one pallet; this order needs about ${p.pallets}.` : ''}
+              <p className="load-caption" aria-live="polite">
+                {pickedLot
+                  ? <><b>Lot {pickedLot.lot}</b> · {pickedLot.text || '(no title)'}</>
+                  : <>{load.d.label}, about {load.spec.l}×{load.spec.w} in. {load.r.units > 1 ? `${plural(load.r.units, p.tier === 'pallet' ? 'pallet' : 'cart')}, side by side. ` : ''}
+                    {load.unplaced.length ? `${plural(load.unplaced.length, 'box')} won’t fit at all (red).` : `All ${plural(load.r.boxes.length, 'box')} fit.`}</>}
               </p>
-              <p className="load-caption secondary">Sizes are estimated from the listings. Drag to rotate.</p>
+              {load.r.note && <p className="load-caption amber">⚠ {load.r.note[0].toUpperCase() + load.r.note.slice(1)}.</p>}
+              {load.capped && <p className="load-caption secondary">Only the first {load.boxes.length} boxes are drawn.</p>}
+              <p className="load-caption secondary split-row">
+                <span>Sizes are estimated from the listings. Drag to rotate; tap a box to see its lot.</span>
+                <button className="link small" onClick={() => setShowPerson(v => !v)}>{showPerson ? 'Hide person' : 'Show person'}</button>
+              </p>
             </div>
           )}
         </div>

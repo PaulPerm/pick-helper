@@ -281,9 +281,12 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
 .load-caption { margin: 8px 0 0; font-size: 13px; }
 .box-label {
   pointer-events: none; user-select: none; white-space: nowrap;
-  font: 600 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+  font: 600 10px -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
   color: var(--label); background: #fff; border: 1px solid #3C3C43; border-radius: 6px; padding: 1px 4px;
 }
 .box-label.bad { color: var(--destructive); border-color: var(--destructive); }
 .btn.candidate { height: 64px; font-size: 26px; font-variant-numeric: tabular-nums; }
 .group-header.flush { margin: 8px 0 -4px; }
+.load-caption.amber { color: #9A5B00; font-weight: 600; }
+.split-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.box-label.long { color: #9A5B00; border-color: #C77700; }
