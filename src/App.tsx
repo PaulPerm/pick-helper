@@ -1,17 +1,43 @@
 import { useMemo, useState } from 'react'
-import { parseLots, plan, TIER_LABEL, ZONE_LABEL, type Size, type Tier } from './engine'
-import { loadLog, makeEntry, saveLog, toCsv, type LogEntry } from './log'
+import { parseLots, plan, SUFFIX_ZONE, ZONE_LABEL, type Lot, type Size, type Tier } from './engine'
+import {
+  loadLog, saveLog, toCsv, loadPending, savePending, makePending, resolvePending,
+  type LogEntry, type Pending,
+} from './log'
+import { TIERS, TIER_LABEL, SIZES, SIZE_LABEL } from './vocab'
 import Scanner from './Scanner'
+import LotEditor, { type LotDraft } from './LotEditor'
 
-const TIERS: Tier[] = ['hand', 'ucart', 'flat', 'pallet']
-const SIZES: Size[] = ['S', 'M', 'L', 'XL']
 type Tab = 'scan' | 'log'
-type Screen = 'pickup' | 'result' | 'bring'
+type Screen = 'pickup' | 'entry' | 'result'
+type Modal =
+  | { kind: 'edit'; id: string }
+  | { kind: 'add' }
+  | { kind: 'followup'; step: 'ask' | 'other'; then: () => void }
 
 const isToday = (ts: string) => new Date(ts).toDateString() === new Date().toDateString()
-const lotList = (e: LogEntry) => e.lots.map(l => l.lot).join(', ')
+const lotList = (e: { lots: { lot: string }[] }) => e.lots.map(l => l.lot).join(', ')
 const time = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 const day = (ts: string) => new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' })
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+// Build a lot from the keypad. When editing, keep the original's auction and qty.
+function draftToLot(d: LotDraft, base?: Lot): Lot {
+  const num = parseInt(d.num, 10)
+  const lot = `${num}${d.suffix}`
+  const auction = base?.auction
+  const count = d.title.match(/^\(\s*(\d{1,2})\s*\)/)
+  return {
+    id: auction ? `${auction}-${lot}` : lot,
+    lot,
+    num,
+    suffix: d.suffix,
+    zone: SUFFIX_ZONE[d.suffix] ?? 'floor',
+    text: d.title,
+    auction,
+    qty: base ? base.qty : count ? Math.max(1, parseInt(count[1], 10)) : 1,
+  }
+}
 
 // ---------- icons (SF Symbols-style, stroke uses currentColor) ----------
 
@@ -47,48 +73,103 @@ const ListIcon = () => (
 export default function App() {
   const [tab, setTab] = useState<Tab>('scan')
   const [screen, setScreen] = useState<Screen>('pickup')
-  const [input, setInput] = useState('')
-  const [showEntry, setShowEntry] = useState(false)
+  // Scanned/pasted text from all pages, re-parsed together so auction headers carry across pages.
+  const [raw, setRaw] = useState('')
+  // The working list: parsed lots plus typed lots and edits. Deleted/edited parsed ids are
+  // remembered so a re-parse never brings them back.
+  const [lots, setLots] = useState<Lot[]>([])
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set())
   const [overrides, setOverrides] = useState<Record<string, Size>>({})
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [bring, setBring] = useState<Tier>('hand')
-  const [note, setNote] = useState('')
   const [log, setLog] = useState<LogEntry[]>(loadLog)
+  const [pending, setPending] = useState<Pending | null>(loadPending)
   const [scanning, setScanning] = useState(false)
+  const [modal, setModal] = useState<Modal | null>(null)
+  const [otherTier, setOtherTier] = useState<Tier | null>(null)
+  const [otherNote, setOtherNote] = useState('')
+  const [pasteOpen, setPasteOpen] = useState(false)
+  const [paste, setPaste] = useState('')
 
-  const lots = useMemo(() => parseLots(input), [input])
   const p = useMemo(() => plan(lots, overrides), [lots, overrides])
+  const hasLots = lots.length > 0
 
   const go = (s: Screen) => { setScreen(s); window.scrollTo(0, 0) }
 
-  // Scanner pages add up: each "Use" / "Scan Next Page" appends to the lots box.
-  const addScan = (raw: string) => {
-    const text = raw.trim()
-    if (!text) return
-    setInput(prev => (prev.trim() ? `${prev.trimEnd()}\n${text}` : text))
-    setShowEntry(true)
+  // ---- lot list ----
+
+  const addText = (text: string) => {
+    const t = text.trim()
+    if (!t) return
+    const all = raw ? `${raw}\n${t}` : t
+    const parsed = parseLots(all)
+    setRaw(all)
+    setLots(prev => [...prev, ...parsed.filter(l => !prev.some(x => x.id === l.id) && !dismissed.has(l.id))])
   }
 
-  const cycleSize = (lot: string, current: Size) => {
+  const addLot = (d: LotDraft): string | null => {
+    const l = draftToLot(d)
+    if (lots.some(x => x.id === l.id)) return `Lot ${l.lot} is already on the list.`
+    setLots(prev => [...prev, l])
+    return null
+  }
+
+  const editLot = (id: string, d: LotDraft): string | null => {
+    const old = lots.find(l => l.id === id)
+    if (!old) return null
+    const l = draftToLot(d, old)
+    if (l.id !== id && lots.some(x => x.id === l.id)) return `Lot ${l.lot} is already on the list.`
+    setLots(prev => prev.map(x => (x.id === id ? l : x)))
+    if (l.id !== id) setDismissed(prev => new Set(prev).add(id))
+    return null
+  }
+
+  const deleteLot = (id: string) => {
+    setLots(prev => prev.filter(x => x.id !== id))
+    setDismissed(prev => new Set(prev).add(id))
+  }
+
+  const clearPickup = () => {
+    setRaw(''); setLots([]); setDismissed(new Set()); setOverrides({}); setPicked(new Set())
+    setPaste(''); setPasteOpen(false)
+  }
+
+  const cycleSize = (id: string, current: Size) => {
     const next = SIZES[(SIZES.indexOf(current) + 1) % SIZES.length]
-    setOverrides(o => ({ ...o, [lot]: next }))
+    setOverrides(o => ({ ...o, [id]: next }))
   }
 
-  const togglePicked = (lot: string) => setPicked(prev => {
+  const togglePicked = (id: string) => setPicked(prev => {
     const next = new Set(prev)
-    if (next.has(lot)) next.delete(lot)
-    else next.add(lot)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
     return next
   })
 
-  const reset = () => {
-    setInput(''); setOverrides({}); setNote(''); setPicked(new Set()); setShowEntry(false)
+  // ---- pickups and the "what did you use?" follow-up ----
+
+  const donePicking = () => {
+    const pd = makePending(p, overrides)
+    setPending(pd); savePending(pd)
+    clearPickup(); go('pickup')
   }
 
-  const save = () => {
-    const next = [...log, makeEntry(p, bring, note, overrides)]
-    setLog(next); saveLog(next)
-    reset(); go('pickup')
+  // Starting a new pickup first asks about the last one (if unanswered), then continues.
+  const startPickup = (then: () => void) => {
+    if (pending && !hasLots) {
+      setOtherTier(null); setOtherNote('')
+      setModal({ kind: 'followup', step: 'ask', then })
+    } else then()
+  }
+
+  const answer = (actual: Tier | null, note = '') => {
+    if (pending && actual) {
+      const next = [...log, resolvePending(pending, actual, note)]
+      setLog(next); saveLog(next)
+    }
+    setPending(null); savePending(null)
+    const then = modal?.kind === 'followup' ? modal.then : null
+    setModal(null)
+    then?.()
   }
 
   const exportCsv = async () => {
@@ -106,7 +187,21 @@ export default function App() {
   const today = log.filter(e => isToday(e.ts)).reverse()
   const misses = log.filter(e => e.predicted !== e.actual).reverse()
   const matchPct = log.length ? Math.round(((log.length - misses.length) / log.length) * 100) : 0
-  const hasLots = lots.length > 0
+
+  // ---------- pieces ----------
+
+  const lotRows = (onEdit: (id: string) => void) => (
+    <div className="group">
+      {lots.map(l => (
+        <div key={l.id} className="cell">
+          <div className="cell-body">
+            <div className="truncate"><b>{l.lot}</b>{l.qty > 1 ? ` ×${l.qty}` : ''} <span className="secondary">{l.text || '(no title)'}</span></div>
+          </div>
+          <button className="link row-action" onClick={() => onEdit(l.id)} aria-label={`Edit lot ${l.lot}`}>Edit</button>
+        </div>
+      ))}
+    </div>
+  )
 
   // ---------- screens ----------
 
@@ -117,44 +212,40 @@ export default function App() {
       <div className="group scan-card">
         <div className="scan-icon"><CameraIcon size={40} /></div>
         <p className="scan-hint">Photograph the pick sheet. The photo stays on this phone.</p>
-        <button className={hasLots ? 'btn secondary' : 'btn primary'} onClick={() => setScanning(true)}>
+        <button className={hasLots ? 'btn secondary' : 'btn primary'} onClick={() => startPickup(() => setScanning(true))}>
           {hasLots ? 'Scan Another Page' : 'Scan Pick Sheet'}
         </button>
       </div>
+      <button className="link entry-link" onClick={() => startPickup(() => go('entry'))}>
+        {hasLots ? 'Type More Lots' : 'Enter Lot Numbers'}
+      </button>
 
-      {!showEntry && !hasLots ? (
-        <button className="link entry-link" onClick={() => setShowEntry(true)}>Enter Lot Numbers</button>
-      ) : (
+      {hasLots && (
         <>
-          <div className="group-header">Lot Numbers</div>
-          <div className="group">
-            <textarea
-              className="lots"
-              value={input}
-              onChange={e => setInput(e.target.value)}
-              placeholder={'22r Chrome shelving\n1076 GE microwave\n1338 9 ft tree'}
-              rows={6}
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              autoFocus={!input}
-            />
-          </div>
+          <div className="group-header">{plural(lots.length, 'Lot')}</div>
+          {lotRows(id => setModal({ kind: 'edit', id }))}
           <div className="group-footer split">
-            <span>{lots.length} lot{lots.length === 1 ? '' : 's'} found</span>
-            {input && <button className="link small" onClick={reset}>Clear</button>}
+            <span>Check the list against the sheet.</span>
+            <button className="link small" onClick={clearPickup}>Clear</button>
           </div>
           <div className="actions">
-            <button className="btn primary" disabled={!hasLots} onClick={() => go('result')}>
-              Show Equipment
-            </button>
+            <button className="btn primary" onClick={() => go('result')}>Show Equipment</button>
           </div>
         </>
       )}
 
       <div className="group-header">Today</div>
       <div className="group">
-        {today.length === 0 ? (
+        {pending && (
+          <div className="cell">
+            <div className="cell-body">
+              <div className="truncate">{lotList(pending)}</div>
+              <div className="sub">{time(pending.ts)} · We’ll ask what you used when you start the next pickup</div>
+            </div>
+            <span className="detail">{TIER_LABEL[pending.predicted]}?</span>
+          </div>
+        )}
+        {today.length === 0 && !pending ? (
           <div className="cell secondary">No pickups logged yet today.</div>
         ) : today.map(e => (
           <div key={e.ts} className="cell">
@@ -166,6 +257,56 @@ export default function App() {
           </div>
         ))}
       </div>
+    </>
+  )
+
+  const entry = (
+    <>
+      <nav className="nav">
+        <button className="link back" onClick={() => go('pickup')}><Chevron left /> Pickup</button>
+      </nav>
+      <h1 className="large-title compact">Enter Lots</h1>
+
+      {hasLots && (
+        <>
+          <div className="group-header">{plural(lots.length, 'Lot')}</div>
+          <div className="entry-list">{lotRows(id => setModal({ kind: 'edit', id }))}</div>
+        </>
+      )}
+
+      <div className="entry-editor">
+        <LotEditor submitLabel="Add" onSubmit={addLot} resetOnSubmit />
+      </div>
+
+      <div className="actions">
+        <button className="btn secondary" disabled={!hasLots} onClick={() => go('result')}>
+          Show Equipment{hasLots ? ` (${lots.length})` : ''}
+        </button>
+      </div>
+
+      {!pasteOpen ? (
+        <button className="link entry-link" onClick={() => setPasteOpen(true)}>Paste Text Instead</button>
+      ) : (
+        <>
+          <div className="group-header">Paste Text</div>
+          <div className="group">
+            <textarea
+              className="lots"
+              value={paste}
+              onChange={e => setPaste(e.target.value)}
+              placeholder={'22r Chrome shelving\n1076 GE microwave'}
+              rows={5}
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-label="Paste lot lines"
+            />
+          </div>
+          <div className="actions">
+            <button className="btn secondary" disabled={!paste.trim()} onClick={() => { addText(paste); setPaste('') }}>Add Pasted Lots</button>
+          </div>
+        </>
+      )}
     </>
   )
 
@@ -199,14 +340,17 @@ export default function App() {
                   </button>
                   <div className="cell-body">
                     <div className="truncate"><b>{i.lot}</b>{i.qty > 1 ? ` ×${i.qty}` : ''} {i.text || <span className="secondary">(no title)</span>}</div>
-                    <div className="sub truncate">{i.reason}</div>
+                    <div className="sub truncate">{SIZE_LABEL[i.size]} · {i.reason}</div>
                   </div>
                   <button
                     className="size"
                     onClick={() => cycleSize(i.id, i.size)}
-                    aria-label={`Size ${i.size}${i.confident ? '' : ', guessed'}. Tap to change.`}
+                    aria-label={`Size ${SIZE_LABEL[i.size]}${i.confident ? '' : ', guessed'}. Tap to change.`}
                   >
                     {i.size}{i.confident ? '' : '?'}
+                  </button>
+                  <button className="link row-action" onClick={() => setModal({ kind: 'edit', id: i.id })} aria-label={`Edit lot ${i.lot}`}>
+                    Edit
                   </button>
                 </div>
               )
@@ -214,45 +358,18 @@ export default function App() {
           </div>
         </div>
       ))}
+
+      <div className="group spaced">
+        <button className="cell tappable" onClick={() => setModal({ kind: 'add' })}>
+          <span className="cell-body link-text">Add Missing Lot</span>
+        </button>
+      </div>
       <div className="group-footer">
         {picked.size} of {p.items.length} picked. Tap a size to correct it; “?” means it was guessed.
       </div>
 
       <div className="actions">
-        <button className="btn primary" onClick={() => { setBring(p.tier); go('bring') }}>Done Picking</button>
-      </div>
-    </>
-  )
-
-  const bringScreen = (
-    <>
-      <nav className="nav">
-        <button className="link back" onClick={() => go('result')}><Chevron left /> Pick List</button>
-      </nav>
-      <h1 className="large-title compact">What did you bring?</h1>
-
-      <div className="group">
-        {TIERS.map(t => (
-          <button key={t} className="cell tappable" onClick={() => setBring(t)} aria-pressed={bring === t}>
-            <span className="cell-body">{TIER_LABEL[t]}</span>
-            {t === p.tier && <span className="detail">Suggested</span>}
-            <span className="checkmark">{bring === t && <CheckIcon />}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="group-header">Note</div>
-      <div className="group">
-        <input
-          className="field"
-          value={note}
-          onChange={e => setNote(e.target.value)}
-          placeholder="Optional, e.g. tree box was 80 lb"
-        />
-      </div>
-
-      <div className="actions">
-        <button className="btn primary" onClick={save}>Save</button>
+        <button className="btn primary" onClick={donePicking}>Done Picking</button>
       </div>
     </>
   )
@@ -279,7 +396,7 @@ export default function App() {
             <div className="cell-body">
               <div className="truncate">{lotList(e)}</div>
               <div className="sub">
-                Suggested {TIER_LABEL[e.predicted]} · Brought {TIER_LABEL[e.actual]}
+                Suggested {TIER_LABEL[e.predicted]} · Used {TIER_LABEL[e.actual]}
                 {e.note ? ` · ${e.note}` : ''}
               </div>
             </div>
@@ -308,11 +425,91 @@ export default function App() {
     </>
   )
 
+  // ---------- modals ----------
+
+  const editing = modal?.kind === 'edit' ? lots.find(l => l.id === modal.id) : undefined
+
+  const modalView = modal && (
+    <div className="modal" onClick={e => { if (e.target === e.currentTarget && modal.kind !== 'followup') setModal(null) }}>
+      <div className="sheet" role="dialog" aria-modal="true">
+        <div className="sheet-grabber" />
+
+        {modal.kind === 'edit' && editing && (
+          <>
+            <div className="sheet-head">
+              <h2 className="sheet-title">Edit Lot {editing.lot}</h2>
+              <button className="link" onClick={() => setModal(null)}>Cancel</button>
+            </div>
+            <LotEditor
+              key={editing.id}
+              initial={{ num: String(editing.num), suffix: editing.suffix, title: editing.text }}
+              submitLabel="Save"
+              onSubmit={d => { const err = editLot(editing.id, d); if (!err) setModal(null); return err }}
+            />
+            <button className="link destructive sheet-rescan" onClick={() => { deleteLot(editing.id); setModal(null) }}>
+              Delete Lot
+            </button>
+          </>
+        )}
+
+        {modal.kind === 'add' && (
+          <>
+            <div className="sheet-head">
+              <h2 className="sheet-title">Add Missing Lot</h2>
+              <button className="link" onClick={() => setModal(null)}>Cancel</button>
+            </div>
+            <LotEditor submitLabel="Add" onSubmit={d => { const err = addLot(d); if (!err) setModal(null); return err }} />
+          </>
+        )}
+
+        {modal.kind === 'followup' && pending && modal.step === 'ask' && (
+          <>
+            <h2 className="sheet-title">Last pickup: {plural(pending.lots.length, 'lot')}</h2>
+            <p className="sheet-body">Did you use {TIER_LABEL[pending.predicted]}?</p>
+            <button className="btn primary" onClick={() => answer(pending.predicted)}>Yes</button>
+            <button className="btn secondary" onClick={() => setModal({ ...modal, step: 'other' })}>Used Something Else</button>
+            <button className="link sheet-rescan" onClick={() => answer(null)}>Skip</button>
+          </>
+        )}
+
+        {modal.kind === 'followup' && pending && modal.step === 'other' && (
+          <>
+            <h2 className="sheet-title">What did you use?</h2>
+            <div className="group">
+              {TIERS.map(t => (
+                <button key={t} className="cell tappable" onClick={() => setOtherTier(t)} role="radio" aria-checked={otherTier === t}>
+                  <span className="cell-body">{TIER_LABEL[t]}</span>
+                  {t === pending.predicted && <span className="detail">Suggested</span>}
+                  <span className="checkmark">{otherTier === t && <CheckIcon />}</span>
+                </button>
+              ))}
+            </div>
+            <div className="group">
+              <input
+                className="field"
+                value={otherNote}
+                onChange={e => setOtherNote(e.target.value)}
+                placeholder="Note (optional), e.g. tree box was 80 lb"
+                aria-label="Note (optional)"
+              />
+            </div>
+            <button className="btn primary" disabled={!otherTier} onClick={() => answer(otherTier, otherNote)}>Save</button>
+            <button className="link sheet-rescan" onClick={() => setModal({ ...modal, step: 'ask' })}>Back</button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+
   return (
     <>
-      {scanning && <Scanner onAdd={addScan} onClose={() => setScanning(false)} />}
+      {scanning && <Scanner onAdd={addText} onClose={() => setScanning(false)} />}
+      {modalView}
       <main>
-        {tab === 'log' ? logScreen : screen === 'result' && hasLots ? result : screen === 'bring' && hasLots ? bringScreen : pickup}
+        {tab === 'log' ? logScreen
+          : screen === 'result' && hasLots ? result
+          : screen === 'entry' ? entry
+          : pickup}
       </main>
 
       <nav className="tab-bar" aria-label="Tabs">

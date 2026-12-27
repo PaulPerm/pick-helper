@@ -1,7 +1,7 @@
 # Pick Helper v0.1
 
 Phone web app for warehouse pickers: enter the lots from a pick sheet and it recommends
-**hand / skinny U-cart / flat cart / pallet + jack**, plus a pick list grouped by zone.
+**By hand / U-cart / Flat cart / Pallet**, plus a pick list grouped by zone.
 
 ## Run locally
 

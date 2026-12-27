@@ -189,3 +189,39 @@ textarea.lots::placeholder, input.field::placeholder { color: #C4C4C6; }
 .sheet-empty { margin: 0 0 4px; font-size: 15px; }
 .sheet-rescan { padding: 8px; align-self: center; }
 .sheet .btn.secondary { background: var(--card); }
+
+/* ---------- manual entry keypad ---------- */
+.lot-editor { display: flex; flex-direction: column; gap: 12px; }
+.entry-editor { margin: 16px 16px 0; }
+.entry-editor .group { margin: 0; }
+.entry-list { max-height: 32vh; overflow-y: auto; }
+.lot-display {
+  text-align: center; font-size: 34px; font-weight: 600; min-height: 44px; line-height: 44px;
+  font-variant-numeric: tabular-nums; letter-spacing: .5px;
+}
+.lot-display .placeholder { color: #C4C4C6; font-weight: 400; }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.chip {
+  min-width: 48px; height: 40px; padding: 0 14px; border-radius: 20px;
+  background: var(--card); color: var(--label); font-size: 17px; font-weight: 600;
+}
+.chip.on { background: var(--accent); color: #fff; }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.key {
+  height: 64px; border-radius: 12px; background: var(--card); color: var(--label);
+  font-size: 28px; font-weight: 500; font-variant-numeric: tabular-nums;
+}
+.key:active { background: #E5E5EA; }
+.key.submit { background: var(--accent); color: #fff; font-size: 20px; font-weight: 600; }
+.key.submit:active { opacity: .7; }
+.error.center { text-align: center; margin: 0; }
+.row-action { flex-shrink: 0; padding: 10px 4px 10px 8px; font-size: 17px; }
+
+/* ---------- app sheets (edit lot, add lot, last-pickup follow-up) ---------- */
+.modal { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .4); }
+.modal .sheet { max-height: 92%; overflow-y: auto; }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; }
+.sheet-body { margin: 0 0 4px; font-size: 17px; }
+.sheet .lot-editor .group { margin: 0; }
+.link.destructive { color: var(--destructive); }
+.actions .btn.secondary { background: var(--card); } /* secondary buttons on the gray page need a white fill */

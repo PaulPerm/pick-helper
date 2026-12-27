@@ -19,13 +19,37 @@ export function saveLog(entries: LogEntry[]) {
   try { localStorage.setItem(KEY, JSON.stringify(entries)) } catch { /* storage full/blocked */ }
 }
 
+// A finished pickup waiting for the picker to say what they actually used.
+// It is asked about when the next pickup starts and never logged without an answer.
+export type Pending = Omit<LogEntry, 'actual'>
+
+const PENDING_KEY = 'pick-helper-pending-v1'
+
+export function loadPending(): Pending | null {
+  try { return JSON.parse(localStorage.getItem(PENDING_KEY) || 'null') } catch { return null }
+}
+
+export function savePending(p: Pending | null) {
+  try {
+    if (p) localStorage.setItem(PENDING_KEY, JSON.stringify(p))
+    else localStorage.removeItem(PENDING_KEY)
+  } catch { /* storage full/blocked */ }
+}
+
+export function resolvePending(p: Pending, actual: Tier, note = ''): LogEntry {
+  return { ...p, actual, note: note.trim() }
+}
+
 export function makeEntry(p: Plan, actual: Tier, note: string, overrides: Record<string, Size>): LogEntry {
+  return resolvePending(makePending(p, overrides), actual, note)
+}
+
+export function makePending(p: Plan, overrides: Record<string, Size>): Pending {
   return {
     ts: new Date().toISOString(),
     predicted: p.tier,
-    actual,
     points: p.points,
-    note: note.trim(),
+    note: '',
     lots: p.items.map(i => ({
       lot: i.lot,
       auction: i.auction,

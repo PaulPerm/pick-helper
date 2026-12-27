@@ -336,7 +336,7 @@ export function plan(lots: Lot[], overrides: Record<string, Size> = {}): Plan {
   if (!items.length) tier = 'hand'
   else if (xl > 0) {
     tier = 'pallet'
-    reasons.push(`XL/skid: ${items.filter(i => i.size === 'XL').map(i => i.lot).join(', ')}`)
+    reasons.push(`skid-size: ${items.filter(i => i.size === 'XL').map(i => i.lot).join(', ')}`)
   } else if (lg >= RULES.palletAtLargeCount) {
     tier = 'pallet'; reasons.push(`${lg} large items`)
   } else if (points >= RULES.palletAtPoints) {
@@ -361,9 +361,3 @@ export function plan(lots: Lot[], overrides: Record<string, Size> = {}): Plan {
   return { tier, points, pallets, items, reasons, byZone }
 }
 
-export const TIER_LABEL: Record<Tier, string> = {
-  hand: 'Carry by hand',
-  ucart: 'Skinny U-cart',
-  flat: 'Flat cart',
-  pallet: 'Pallet + jack',
-}
