@@ -8,8 +8,9 @@ export interface LotDraft { num: string; suffix: string; title: string }
 const EMPTY: LotDraft = { num: '', suffix: '', title: '' }
 const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
 
-export default function LotEditor({ initial, submitLabel, onSubmit, resetOnSubmit = false }: {
+export default function LotEditor({ initial, submitLabel, onSubmit, resetOnSubmit = false, showTitle = true }: {
   initial?: LotDraft
+  showTitle?: boolean // hide the title field (e.g. when only fixing a lot number)
   submitLabel: string
   onSubmit: (d: LotDraft) => string | null // returns an error message, or null when accepted
   resetOnSubmit?: boolean
@@ -51,7 +52,7 @@ export default function LotEditor({ initial, submitLabel, onSubmit, resetOnSubmi
           </button>
         ))}
       </div>
-      <div className="group">
+      {showTitle && <div className="group">
         <input
           className="field"
           value={d.title}
@@ -60,7 +61,7 @@ export default function LotEditor({ initial, submitLabel, onSubmit, resetOnSubmi
           aria-label="Title (optional)"
           enterKeyHint="done"
         />
-      </div>
+      </div>}
       {error && <p className="error center">{error}</p>}
       <div className="keypad">
         {DIGITS.map(k => <button key={k} className="key" onClick={() => press(k)}>{k}</button>)}

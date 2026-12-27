@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { parseLots, type Lot } from './engine'
 import { lotsKey, nextCapture } from './capture'
-import { createOcrWorker, toGrayCanvas, type OcrWorker } from './ocr'
+import { createLotWorker, createOcrWorker, cropScaled, toGrayCanvas, type OcrWorker } from './ocr'
 import { linesOf, type OcrLine } from './ocrcheck'
 
 export type CameraState = 'off' | 'starting' | 'on' | 'denied' | 'unavailable'
@@ -16,6 +16,8 @@ export interface Capture { text: string; lines: OcrLine[]; lots: Lot[]; manual: 
 
 const LIVE_WIDTH = 1280
 const PHOTO_WIDTH = 1600
+type OcrRead = { text: string; confidence: number; lines: OcrLine[] }
+const LOT_WORD = /^\d{1,5}[a-z]{0,3}$/i
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 export interface LiveScan {
@@ -44,6 +46,7 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
 
   const streamRef = useRef<MediaStream | null>(null)
   const workerRef = useRef<Promise<OcrWorker> | null>(null)
+  const lotWorkerRef = useRef<Promise<OcrWorker> | null>(null)
   const viewRef = useRef<ScanView | null>(null)
   const inflightRef = useRef<Promise<unknown>>(Promise.resolve())
   const genRef = useRef(0)
@@ -63,14 +66,42 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
     return workerRef.current
   }
 
-  const recognize = async (canvas: HTMLCanvasElement) => {
+  // The caller owns the canvas (and clears it) so a capture can re-read words from it.
+  const recognize = async (canvas: HTMLCanvasElement): Promise<OcrRead> => {
     await inflightRef.current // never overlap jobs on the worker
     const job = worker().then(w => w.recognize(canvas, {}, { text: true, blocks: true }))
     inflightRef.current = job.catch(() => {})
-    try {
-      const { data } = await job
-      return { text: data.text, confidence: data.confidence, lines: linesOf(data) }
-    } finally { canvas.width = canvas.height = 0 }
+    const { data } = await job
+    return { text: data.text, confidence: data.confidence, lines: linesOf(data) }
+  }
+
+  // Focused re-read, on capture only: crop each lot line's first word (the lot number),
+  // scale it up 2x, and read it alone with the lot worker (single line, digits + suffix
+  // letters). Keep the re-read when it is more confident than the first reading.
+  const refine = async (canvas: HTMLCanvasElement, data: OcrRead): Promise<OcrRead> => {
+    if (!lotWorkerRef.current) lotWorkerRef.current = createLotWorker()
+    let lw: OcrWorker
+    try { lw = await lotWorkerRef.current } catch { lotWorkerRef.current = null; return data }
+    let text = data.text
+    const lines: OcrLine[] = []
+    for (const ln of data.lines) {
+      const w = ln.words[0]
+      const token = w ? w.text.replace(/[^0-9a-z]/gi, '') : ''
+      if (!w?.bbox || !LOT_WORD.test(token) || !/[a-z]{3,}/i.test(ln.text.slice(w.text.length))) { lines.push(ln); continue }
+      const crop = cropScaled(canvas, w.bbox, 4, 2)
+      try {
+        const { data: d } = await lw.recognize(crop)
+        const t = d.text.replace(/\s+/g, '')
+        if (t && d.confidence > w.confidence) {
+          const fixed: OcrLine = { ...ln, text: ln.text.replace(w.text, t), words: [{ ...w, text: t, confidence: d.confidence }, ...ln.words.slice(1)] }
+          text = text.replace(ln.text, fixed.text)
+          lines.push(fixed)
+          continue
+        }
+      } catch { /* keep the first reading */ } finally { crop.width = crop.height = 0 }
+      lines.push(ln)
+    }
+    return { ...data, text, lines }
   }
 
   const stopCamera = () => {
@@ -112,6 +143,7 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
       genRef.current++
       stopCamera()
       workerRef.current?.then(w => w.terminate()).catch(() => {})
+      lotWorkerRef.current?.then(w => w.terminate()).catch(() => {})
     }
   }, [])
 
@@ -128,28 +160,35 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
         if (!view || !v || v.readyState < 2 || !v.videoWidth) { await sleep(200); continue }
         const manual = manualRef.current
         const r = view.region(v)
-        let data
-        try { data = await recognize(toGrayCanvas(v, r.sx, r.sy, r.sw, r.sh, LIVE_WIDTH)) } catch { await sleep(500); continue }
-        if (!alive()) return
-        if (!manual && manualRef.current) continue // shutter pressed mid-pass: read a fresh frame
-        const lots = parseLots(data.text)
-        if (manual) {
-          manualRef.current = false
-          prevKeyRef.current = null
-          lastKeyRef.current = lotsKey(lots)
-          onCaptureRef.current({ text: data.text, lines: data.lines, lots, manual: true })
-          continue
-        }
-        const res = nextCapture(prevKeyRef.current, lots, data.confidence)
-        prevKeyRef.current = res.candidate
-        if (res.capture && res.candidate !== lastKeyRef.current) {
-          lastKeyRef.current = res.candidate
-          prevKeyRef.current = null
-          setRead('looking')
-          onCaptureRef.current({ text: data.text, lines: data.lines, lots, manual: false })
-          continue
-        }
-        setRead(lotsKey(lots) && res.candidate !== lastKeyRef.current ? 'holding' : 'looking')
+        const canvas = toGrayCanvas(v, r.sx, r.sy, r.sw, r.sh, LIVE_WIDTH)
+        try {
+          let data
+          try { data = await recognize(canvas) } catch { await sleep(500); continue }
+          if (!alive()) return
+          if (!manual && manualRef.current) continue // shutter pressed mid-pass: read a fresh frame
+          const lots = parseLots(data.text)
+          if (manual) {
+            manualRef.current = false
+            prevKeyRef.current = null
+            lastKeyRef.current = lotsKey(lots)
+            const fine = await refine(canvas, data)
+            if (!alive()) return
+            onCaptureRef.current({ text: fine.text, lines: fine.lines, lots: parseLots(fine.text), manual: true })
+            continue
+          }
+          const res = nextCapture(prevKeyRef.current, lots, data.confidence)
+          prevKeyRef.current = res.candidate
+          if (res.capture && res.candidate !== lastKeyRef.current) {
+            lastKeyRef.current = res.candidate
+            prevKeyRef.current = null
+            setRead('looking')
+            const fine = await refine(canvas, data)
+            if (!alive()) return
+            onCaptureRef.current({ text: fine.text, lines: fine.lines, lots: parseLots(fine.text), manual: false })
+            continue
+          }
+          setRead(lotsKey(lots) && res.candidate !== lastKeyRef.current ? 'holding' : 'looking')
+        } finally { canvas.width = canvas.height = 0 }
       }
     })()
     return () => { genRef.current++ }
@@ -168,8 +207,10 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
       const bmp = await createImageBitmap(file)
       const canvas = toGrayCanvas(bmp, 0, 0, bmp.width, bmp.height, PHOTO_WIDTH)
       bmp.close()
-      const data = await recognize(canvas)
-      onCaptureRef.current({ text: data.text, lines: data.lines, lots: parseLots(data.text), manual: true })
+      try {
+        const data = await refine(canvas, await recognize(canvas))
+        onCaptureRef.current({ text: data.text, lines: data.lines, lots: parseLots(data.text), manual: true })
+      } finally { canvas.width = canvas.height = 0 }
     } finally { photoRef.current = false }
   }
 

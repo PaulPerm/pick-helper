@@ -285,3 +285,5 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
   color: var(--label); background: #fff; border: 1px solid #3C3C43; border-radius: 6px; padding: 1px 4px;
 }
 .box-label.bad { color: var(--destructive); border-color: var(--destructive); }
+.btn.candidate { height: 64px; font-size: 26px; font-variant-numeric: tabular-nums; }
+.group-header.flush { margin: 8px 0 -4px; }

@@ -1,42 +1,70 @@
 import { describe, expect, it } from 'vitest'
-import { parseLots, plan } from './engine'
-import { checkLots, guessesFor, type OcrLine } from './ocrcheck'
+import { lotContext, needsCheck, parseLots, plan, suggestLotCandidates } from './engine'
+import { checkLots, type OcrLine } from './ocrcheck'
 import { answerEntry, isDecided, makeLogEntry, shouldSpotCheck, toCsv } from './log'
 
-const line = (text: string, firstConf: number, choices: { text: string; confidence: number }[] = []): OcrLine => {
+const line = (text: string, firstConf: number): OcrLine => {
   const [first, ...rest] = text.split(' ')
-  return {
-    text, confidence: firstConf,
-    words: [{ text: first, confidence: firstConf, choices }, ...rest.map(w => ({ text: w, confidence: 95, choices: [] }))],
-  }
+  return { text, confidence: firstConf, words: [{ text: first, confidence: firstConf }, ...rest.map(w => ({ text: w, confidence: 95 }))] }
 }
+const top = (sheet: string, lotNo: string) => {
+  const lots = parseLots(sheet)
+  const l = lots.find(x => x.lot === lotNo)!
+  return suggestLotCandidates(l.lot, lotContext(l, lots))
+}
+const HOME_SHEET = [
+  '1120 HOME IMPROVEMENT ~NORRY~',
+  '22r Chrome Shelving',
+  '466r Oscillating Tool',
+  '2251 BROKEN TANK Cuisinart Coffee',
+].join('\n')
 
-describe('Check tags (low-confidence lots only)', () => {
-  const text = '22r Chrome Shelving\n1338 9 ft Tree'
-  const lots = parseLots(text)
+describe('lot-number candidates (suffix misreads)', () => {
+  it('"2251" on a HOME IMPROVEMENT sheet with other r lots -> 225r first', () => {
+    const c = top(HOME_SHEET, '2251')
+    expect(c[0].lot).toBe('225r')
+    expect(c.map(x => x.lot)).toContain('2251') // the reading as-is is still offered
+  })
+  it('"4801 ONE+ Rotary Tool" on a TOOL & BATTERY sheet -> 480t first', () => {
+    expect(top(['1119 TOOL & BATTERY ~NORRY~', '4801 ONE+ Rotary Tool'].join('\n'), '4801')[0].lot).toBe('480t')
+  })
+  it('never offers pure digit swaps (2251 -> 2261)', () => {
+    expect(suggestLotCandidates('2251').every(c => c.lot.startsWith('225'))).toBe(true)
+  })
+  it('handles vv -> w, 05 -> os, e -> c', () => {
+    expect(suggestLotCandidates('612vv').map(c => c.lot)).toContain('612w')
+    expect(suggestLotCandidates('73505').map(c => c.lot)).toContain('735os')
+    expect(suggestLotCandidates('2900e').map(c => c.lot)).toContain('2900c')
+  })
+})
 
-  it('confident lots never get a Check tag', () => {
-    expect(checkLots(lots, [line('22r Chrome Shelving', 96), line('1338 9 ft Tree', 91)])).toEqual({})
+describe('Check tags', () => {
+  const lots = parseLots(['22r Chrome Shelving', '1076 GE Microwave', '1338 9 ft Tree'].join('\n'))
+
+  it('"1076 GE Microwave" read confidently stays 1076 and is not tagged', () => {
+    expect(checkLots(lots, [line('22r Chrome Shelving', 96), line('1076 GE Microwave', 93), line('1338 9 ft Tree', 91)])).toEqual({})
+    expect(needsCheck('1076', 93, suggestLotCandidates('1076'))).toBe(false)
+    expect(lots.map(l => l.lot)).toContain('1076')
   })
 
-  it('a low-confidence lot gets a tag with its confidence and top 2 guesses', () => {
-    const c = checkLots(lots, [line('22r Chrome Shelving', 96), line('1338 9 ft Tree', 52, [{ text: '1388', confidence: 40 }])])
+  it('confidence under 70 is tagged, with 2 readings', () => {
+    const c = checkLots(lots, [line('22r Chrome Shelving', 96), line('1076 GE Microwave', 93), line('1338 9 ft Tree', 52)])
     expect(Object.keys(c)).toEqual(['1338'])
-    expect(c['1338'].confidence).toBe(52)
+    expect(c['1338']).toMatchObject({ confidence: 52 })
     expect(c['1338'].guesses).toHaveLength(2)
-    expect(c['1338'].guesses[0]).toBe('1388') // tesseract's own alternative ranks first
   })
 
-  it('offers the raw reading when the parser changed it (7770 -> 777o)', () => {
-    const l = parseLots('777w Blinds\n7770 White Blinds')
-    const c = checkLots(l, [line('777w Blinds', 95), line('7770 White Blinds', 60)])
-    expect(c['777o'].guesses[0]).toBe('7770')
+  it('a confident but suspicious suffix is tagged when another reading ranks higher (2251 -> 225r)', () => {
+    const sheet = parseLots(HOME_SHEET)
+    const c = checkLots(sheet, [
+      line('22r Chrome Shelving', 95), line('466r Oscillating Tool', 95), line('2251 BROKEN TANK Cuisinart Coffee', 88),
+    ])
+    expect(Object.keys(c)).toEqual(['1120-2251'])
+    expect(c['1120-2251'].guesses[0]).toBe('225r')
   })
 
-  it('guesses are valid lot numbers and never the current reading', () => {
-    for (const g of guessesFor('7770', '7770')) expect(g).toMatch(/^\d{1,5}(pp|os|ow|r|t|b|w|s|c|o)?$/)
-    expect(guessesFor('7770', '7770')).not.toContain('7770')
-    expect(guessesFor('7770', '7770')[0]).toBe('777o')
+  it('only checks the lots it is asked to', () => {
+    expect(checkLots(lots, [line('1338 9 ft Tree', 40)], ['22r'])).toEqual({})
   })
 })
 

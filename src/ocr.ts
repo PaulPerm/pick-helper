@@ -31,3 +31,32 @@ export async function createOcrWorker(onProgress?: (pct: number) => void): Promi
     logger: m => { if (m.status === 'recognizing text') onProgress?.(Math.round(m.progress * 100)) },
   })
 }
+
+// Characters a lot number can contain (digits + suffix letters).
+export const LOT_CHARS = '0123456789rtbwoscpa'
+
+// A second worker tuned for re-reading one lot-number word at a time: single-line page mode
+// and a digits+suffix whitelist. Kept separate so the main worker's settings never change.
+export async function createLotWorker(): Promise<OcrWorker> {
+  const { createWorker, PSM } = await import('tesseract.js')
+  const w = await createWorker('eng')
+  await w.setParameters({ tessedit_char_whitelist: LOT_CHARS, tessedit_pageseg_mode: PSM.SINGLE_LINE })
+  return w
+}
+
+// Crop a box from a canvas with padding and scale it up (small text reads better bigger).
+export function cropScaled(
+  src: HTMLCanvasElement, box: { x0: number; y0: number; x1: number; y1: number }, pad: number, scale: number,
+): HTMLCanvasElement {
+  const x = Math.max(0, box.x0 - pad), y = Math.max(0, box.y0 - pad)
+  const w = Math.min(src.width - x, box.x1 - box.x0 + 2 * pad)
+  const h = Math.min(src.height - y, box.y1 - box.y0 + 2 * pad)
+  const out = document.createElement('canvas')
+  out.width = Math.max(1, Math.round(w * scale))
+  out.height = Math.max(1, Math.round(h * scale))
+  const ctx = out.getContext('2d')!
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(src, x, y, w, h, 0, 0, out.width, out.height)
+  return out
+}

@@ -155,7 +155,7 @@ export default function App() {
     setPages(next)
     setLots([...lots, ...fresh])
     setLotPage(m => ({ ...m, ...Object.fromEntries(fresh.map(l => [l.id, idx])) }))
-    setChecks(c => ({ ...c, ...checkLots(fresh, lines) }))
+    setChecks(c => ({ ...c, ...checkLots([...lots, ...fresh], lines, fresh.map(l => l.id)) }))
     return fresh.length
   }
 
@@ -610,19 +610,33 @@ export default function App() {
 
         {modal.kind === 'check' && checking && checkInfo && (
           <>
-            <h2 className="sheet-title">Check lot {checking.lot}</h2>
-            <p className="sheet-body secondary">The scan wasn’t sure about this lot number. Is it one of these?</p>
-            {checkInfo.guesses.map(g => (
-              <button key={g} className="btn secondary" onClick={() => { const err = editLot(checking.id, guessDraft(g, checking.text)); if (!err) setModal(null) }}>
-                {g}
-              </button>
-            ))}
+            <div className="sheet-head">
+              <h2 className="sheet-title">Check lot {checking.lot}</h2>
+              <button className="link" onClick={() => setModal(null)}>Cancel</button>
+            </div>
+            <p className="sheet-body secondary">The scan wasn’t sure. Tap the right one, or type it.</p>
+            <div className="sheet-row">
+              {checkInfo.guesses.map((g, i) => (
+                <button
+                  key={g}
+                  className={`btn candidate ${i === 0 ? 'primary' : 'secondary'}`}
+                  onClick={() => { const err = editLot(checking.id, guessDraft(g, checking.text)); if (!err) setModal(null) }}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+            <div className="group-header flush">Type it</div>
+            <LotEditor
+              key={checking.id}
+              initial={guessDraft(checkInfo.guesses[0] ?? checking.lot, checking.text)}
+              submitLabel="Done"
+              showTitle={false}
+              onSubmit={d => { const err = editLot(checking.id, d); if (!err) setModal(null); return err }}
+            />
             {lotPage[checking.id] !== undefined && (
-              <button className="btn secondary" onClick={() => retakePage(lotPage[checking.id])}>Retake This Page</button>
+              <button className="link sheet-rescan" onClick={() => retakePage(lotPage[checking.id])}>Retake This Page</button>
             )}
-            <button className="link sheet-rescan" onClick={() => { setChecks(c => { const { [checking.id]: _, ...rest } = c; return rest }); setModal(null) }}>
-              {checking.lot} Is Right
-            </button>
           </>
         )}
 

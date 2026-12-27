@@ -15,8 +15,12 @@ export interface Lot {
   zone: Zone
   text: string     // title (+ any description text that followed it)
   auction?: string // auction id from a header line, e.g. "1120"
+  sheet?: SheetType // kind of auction from the header line, when known
   qty: number      // Qty Sold × "(N)" count in the title; 1 if neither is given
 }
+
+// TOOL & BATTERY sheets use t/b suffixes; HOME IMPROVEMENT sheets use r/pp/w/o/s/none.
+export type SheetType = 'tool' | 'home'
 
 export interface SizedLot extends Lot {
   size: Size
@@ -157,6 +161,9 @@ function auctionHeader(line: string): string | null {
   return words.length && words.every(w => AUCTION_WORDS.has(w)) && words.some(w => w.length > 1) ? m[1] : null
 }
 
+const sheetType = (line: string): SheetType | undefined =>
+  /TOOL\s*&\s*BATTERY/.test(line) ? 'tool' : /HOME IMPROVEMENT/.test(line) ? 'home' : undefined
+
 const makeId = (auction: string | undefined, lot: string) => (auction ? `${auction}-${lot}` : lot)
 
 export interface ParseOptions { auctionMaxLot?: Record<string, number> }
@@ -167,13 +174,14 @@ export function parseLots(input: string, opts: ParseOptions = {}): Lot[] {
   const qtySold = new Map<Lot, number>()
   let current: Lot | null = null
   let auction: string | undefined
+  let sheet: SheetType | undefined
 
   for (const raw of input.split(/\r?\n/)) {
     const line = raw.trim()
     if (!line || JUNK.test(line)) continue
 
     const header = auctionHeader(line)
-    if (header) { auction = header; current = null; continue }
+    if (header) { auction = header; sheet = sheetType(line); current = null; continue }
 
     // A bare number on its own line: Qty Sold for the lot above, or noise, or a typed lot.
     if (/^\d{1,5}$/.test(line)) {
@@ -200,6 +208,7 @@ export function parseLots(input: string, opts: ParseOptions = {}): Lot[] {
           zone: SUFFIX_ZONE[suffix] ?? 'floor',
           text: rest,
           auction,
+          sheet,
           qty: 1,
         }
         lots.push(current)
@@ -368,3 +377,79 @@ export function plan(lots: Lot[], overrides: Record<string, Size> = {}): Plan {
   return { tier, points, pallets, items, reasons, byZone }
 }
 
+
+// ---------- lot-number OCR candidates ----------
+
+// OCR misreads of a lot's trailing suffix: "225r" -> "2251", "480t" -> "4807", "777o" -> "7770".
+const SUFFIX_CONFUSION: Record<string, string[]> = {
+  1: ['r', 't', 'l'], 7: ['t', 'r'], 5: ['s'], 0: ['o'], 6: ['b'], 8: ['b'], e: ['c'],
+}
+const VALID_SUFFIXES = new Set(['', 'r', 't', 'b', 'pp', 'w', 'o', 'ow', 's', 'os', 'c'])
+const HOME_SUFFIXES = new Set(['', 'r', 'pp', 'w', 'o', 'ow', 's', 'os'])
+const TOOL_WORDS = /\b(tools?|batter(y|ies)|drill|driver|impact|saw|grinder|sander|charger|blower|nailer|m12|m18|fuel|flexvolt|dewalt|milwaukee|ryobi|ridgid|makita|\d{2}v)\b|one\+/i
+const LOT_PARTS = /^(\d{1,5})([a-z]{0,2})$/
+
+export interface LotContext {
+  sheet?: SheetType        // from the auction header
+  seenSuffixes?: string[]  // suffixes of the other lots on the same sheet
+  maxLot?: number          // highest other lot number on the same sheet
+  title?: string
+}
+
+export interface LotCandidate { lot: string; num: number; suffix: string; score: number; asRead: boolean }
+
+// The context a lot was read in: its sheet type, and the other lots on the same sheet.
+export function lotContext(lot: Lot, lots: Lot[]): LotContext {
+  const same = lots.filter(o => o !== lot && o.id !== lot.id && o.auction === lot.auction)
+  return {
+    sheet: lot.sheet,
+    seenSuffixes: same.map(o => o.suffix),
+    maxLot: same.length ? Math.max(...same.map(o => o.num)) : undefined,
+    title: lot.text,
+  }
+}
+
+// Possible readings of an OCR'd lot token, best first. Only the trailing 1-2 characters are
+// swapped (digit -> suffix letter), so pure digit swaps like 2251 -> 2261 are never offered here.
+export function suggestLotCandidates(raw: string, ctx: LotContext = {}): LotCandidate[] {
+  const s = raw.toLowerCase().replace(/[^0-9a-z]/g, '')
+  const variants = new Set<string>([s])
+  const n = s.length
+  if (s.endsWith('vv')) variants.add(s.slice(0, -2) + 'w')
+  // last character
+  for (const r of SUFFIX_CONFUSION[s[n - 1]] ?? []) variants.add(s.slice(0, -1) + r)
+  // last two characters, each kept or swapped
+  if (n >= 3) {
+    const a = [s[n - 2], ...(SUFFIX_CONFUSION[s[n - 2]] ?? [])]
+    const b = [s[n - 1], ...(SUFFIX_CONFUSION[s[n - 1]] ?? [])]
+    for (const x of a) for (const y of b) variants.add(s.slice(0, -2) + x + y)
+  }
+
+  const toolTitle = !!ctx.title && TOOL_WORDS.test(ctx.title)
+  const out: LotCandidate[] = []
+  for (const v of variants) {
+    const m = v.match(LOT_PARTS)
+    if (!m || !VALID_SUFFIXES.has(m[2])) continue
+    const num = parseInt(m[1], 10), suffix = m[2], asRead = v === s
+    const tb = suffix === 't' || suffix === 'b'
+    let score = asRead ? 1 : 0
+    if (ctx.sheet === 'tool') score += tb ? 3 : -1
+    if (ctx.sheet === 'home') score += HOME_SUFFIXES.has(suffix) ? 2 : -2
+    if (ctx.seenSuffixes?.includes(suffix)) score += 2
+    if (ctx.maxLot !== undefined && num > ctx.maxLot * 1.1) score -= 3
+    if (toolTitle && tb) score += 2
+    out.push({ lot: `${num}${suffix}`, num, suffix, score, asRead })
+  }
+  return out.sort((x, y) => y.score - x.score || Number(y.asRead) - Number(x.asRead))
+}
+
+export const CHECK_CONFIDENCE = 70
+
+// Tag a lot "Check" when the OCR was unsure, or when its last character is a common
+// misread AND another reading ranks above the one OCR gave.
+export function needsCheck(raw: string, confidence: number, candidates: LotCandidate[]): boolean {
+  if (confidence < CHECK_CONFIDENCE) return true
+  const s = raw.toLowerCase()
+  const confusable = s.endsWith('vv') || s.slice(-1) in SUFFIX_CONFUSION
+  return confusable && candidates.length > 0 && !candidates[0].asRead
+}
