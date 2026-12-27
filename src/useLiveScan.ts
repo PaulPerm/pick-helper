@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { parseLots, type Lot } from './engine'
 import { lotsKey, nextCapture } from './capture'
+import { pageText } from './columns'
 import { createLotWorker, createOcrWorker, cropScaled, toGrayCanvas, type OcrWorker } from './ocr'
 import { linesOf, type OcrLine } from './ocrcheck'
 
@@ -18,6 +19,8 @@ const LIVE_WIDTH = 1280
 const PHOTO_WIDTH = 1600
 type OcrRead = { text: string; confidence: number; lines: OcrLine[] }
 const LOT_WORD = /^\d{1,5}[a-z]{0,3}$/i
+// What a capture hands to the app: the column-aware page text and its lots.
+const capture = (r: OcrRead) => { const text = pageText(r); return { text, lines: r.lines, lots: parseLots(text) } }
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 export interface LiveScan {
@@ -166,14 +169,14 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
           try { data = await recognize(canvas) } catch { await sleep(500); continue }
           if (!alive()) return
           if (!manual && manualRef.current) continue // shutter pressed mid-pass: read a fresh frame
-          const lots = parseLots(data.text)
+          const lots = parseLots(pageText(data)) // column-aware: only Lot # column tokens start lots
           if (manual) {
             manualRef.current = false
             prevKeyRef.current = null
             lastKeyRef.current = lotsKey(lots)
             const fine = await refine(canvas, data)
             if (!alive()) return
-            onCaptureRef.current({ text: fine.text, lines: fine.lines, lots: parseLots(fine.text), manual: true })
+            onCaptureRef.current({ ...capture(fine), manual: true })
             continue
           }
           const res = nextCapture(prevKeyRef.current, lots, data.confidence)
@@ -184,7 +187,7 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
             setRead('looking')
             const fine = await refine(canvas, data)
             if (!alive()) return
-            onCaptureRef.current({ text: fine.text, lines: fine.lines, lots: parseLots(fine.text), manual: false })
+            onCaptureRef.current({ ...capture(fine), manual: false })
             continue
           }
           setRead(lotsKey(lots) && res.candidate !== lastKeyRef.current ? 'holding' : 'looking')
@@ -209,7 +212,7 @@ export function useLiveScan({ camera: wantCamera, reading, onCapture }: {
       bmp.close()
       try {
         const data = await refine(canvas, await recognize(canvas))
-        onCaptureRef.current({ text: data.text, lines: data.lines, lots: parseLots(data.text), manual: true })
+        onCaptureRef.current({ ...capture(data), manual: true })
       } finally { canvas.width = canvas.height = 0 }
     } finally { photoRef.current = false }
   }

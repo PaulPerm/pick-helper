@@ -138,7 +138,9 @@ const LONG_THIN = /blinds?\b|shades?\b|curtain|rod\b/
 // ---------- parsing ----------
 
 const LOT_LINE = /^\s*(\d{1,5})(pp|os|ow|r|t|b|w|s|c|o)?\b[\s:.\-]*(.*)$/i
-const JUNK = /hammer price|receipt|lot total|premium|tax total|balance|settlement|auction date|bidcard|@|global payments|invoice|page \d|printed|qty sold|^lot #|^title|^description|^charge|^amount|discount|pd cash|gift ?card/i
+// Sheet lines that are never lots. Kept narrow: words like premium/balance/printed also appear in
+// real titles ("AirGuard Premium Underlayment"), so only their receipt forms are matched.
+const JUNK = /hammer price|receipt|lot total|buyer'?s premium|premium\s*[:($]|tax total|balance\s*(due|[:$])|settlement|auction date|bidcard|@|global payments|invoice|page \d|^printed|qty sold|^lot #|^title|^description|^charge|^amount|discount|pd cash|gift ?card/i
 const AUCTION_HEADER = /^\s*(?:auction\s*#?\s*)?(\d{3,5})\s+(.+)$/i
 const AUCTION_ONLY = /^\s*auction\s*#?\s*(\d{3,5})\s*$/i
 // Sheet header lines like "1120 HOME IMPROVEMENT ~NORRY~ & ~LEWISBURG~" or "1119 TOOL & BATTERY ~NORRY~".
@@ -163,6 +165,10 @@ function auctionHeader(line: string): string | null {
 
 const sheetType = (line: string): SheetType | undefined =>
   /TOOL\s*&\s*BATTERY/.test(line) ? 'tool' : /HOME IMPROVEMENT/.test(line) ? 'home' : undefined
+
+// Used by the column-aware scanner parser (columns.ts).
+export const isAuctionHeaderLine = (line: string) => auctionHeader(line.trim()) !== null
+export const isJunkLine = (line: string) => JUNK.test(line.trim())
 
 const makeId = (auction: string | undefined, lot: string) => (auction ? `${auction}-${lot}` : lot)
 

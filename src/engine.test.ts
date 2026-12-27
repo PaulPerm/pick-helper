@@ -193,3 +193,13 @@ describe('auction header lines are not lots', () => {
     expect(parseLots('Auction Date: 12/20/2026\n1500 Settlement Summary\n22r Shelving').map(l => l.lot)).toEqual(['22r'])
   })
 })
+
+describe('junk lines vs real titles', () => {
+  it('keeps titles that contain premium/balance/printed', () => {
+    const lots = parseLots('896 AirGuard Premium Underlayment\n900 Balance Ball Chair\n901 Printed Shower Curtain')
+    expect(lots.map(l => l.lot)).toEqual(['896', '900', '901'])
+  })
+  it('still skips receipt lines', () => {
+    expect(parseLots("22r Shelving\nBuyer's Premium $5.00\nPremium: $3.00\nBalance Due $20.00\nPrinted 12/20/2026")[0].text).toBe('Shelving')
+  })
+})
