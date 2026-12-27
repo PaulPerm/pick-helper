@@ -1,19 +1,25 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState, type TouchEvent } from 'react'
 import { parseLots, plan, SUFFIX_ZONE, ZONE_LABEL, type Lot, type Size, type Tier } from './engine'
 import {
-  loadLog, saveLog, toCsv, loadPending, savePending, makePending, resolvePending,
-  type LogEntry, type Pending,
+  answerEntry, isDecided, loadLog, loadSpotCheck, makeLogEntry, saveLog, saveSpotCheck,
+  shouldSpotCheck, statusOf, toCsv, type LogEntry,
 } from './log'
+import { checkLots, type LotCheck } from './ocrcheck'
 import { TIERS, TIER_LABEL, SIZES, SIZE_LABEL } from './vocab'
+import { useLiveScan, type Capture } from './useLiveScan'
 import Scanner from './Scanner'
+import ScanStrip from './ScanStrip'
 import LotEditor, { type LotDraft } from './LotEditor'
 
 type Tab = 'scan' | 'log'
-type Screen = 'pickup' | 'entry' | 'result'
+type Screen = 'idle' | 'entry' | 'result'
 type Modal =
   | { kind: 'edit'; id: string }
   | { kind: 'add' }
-  | { kind: 'followup'; step: 'ask' | 'other'; then: () => void }
+  | { kind: 'check'; id: string }
+  | { kind: 'wrong' }
+
+const PULL_TO_NEW = 110 // px of pull-down on the result screen that starts a new pickup
 
 const isToday = (ts: string) => new Date(ts).toDateString() === new Date().toDateString()
 const lotList = (e: { lots: { lot: string }[] }) => e.lots.map(l => l.lot).join(', ')
@@ -37,6 +43,11 @@ function draftToLot(d: LotDraft, base?: Lot): Lot {
     auction,
     qty: base ? base.qty : count ? Math.max(1, parseInt(count[1], 10)) : 1,
   }
+}
+
+const guessDraft = (guess: string, title: string): LotDraft => {
+  const m = guess.match(/^(\d+)([a-z]*)$/)!
+  return { num: m[1], suffix: m[2], title }
 }
 
 // ---------- icons (SF Symbols-style, stroke uses currentColor) ----------
@@ -72,39 +83,82 @@ const ListIcon = () => (
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('scan')
-  const [screen, setScreen] = useState<Screen>('pickup')
-  // Scanned/pasted text from all pages, re-parsed together so auction headers carry across pages.
-  const [raw, setRaw] = useState('')
+  const [screen, setScreen] = useState<Screen>('idle')
+  const [scanning, setScanning] = useState(true) // the app opens straight into the live scanner
+  // Scanned/pasted pages, re-parsed together so auction headers carry across pages.
+  const [pages, setPages] = useState<string[]>([])
   // The working list: parsed lots plus typed lots and edits. Deleted/edited parsed ids are
   // remembered so a re-parse never brings them back.
   const [lots, setLots] = useState<Lot[]>([])
   const [dismissed, setDismissed] = useState<Set<string>>(new Set())
+  const [lotPage, setLotPage] = useState<Record<string, number>>({})
+  const [checks, setChecks] = useState<Record<string, LotCheck>>({})
   const [overrides, setOverrides] = useState<Record<string, Size>>({})
   const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [correction, setCorrection] = useState<Tier | null>(null)
   const [log, setLog] = useState<LogEntry[]>(loadLog)
-  const [pending, setPending] = useState<Pending | null>(loadPending)
-  const [scanning, setScanning] = useState(false)
+  const [spot, setSpot] = useState<string | null>(loadSpotCheck)
+  const [spotStep, setSpotStep] = useState<'ask' | 'other'>('ask')
   const [modal, setModal] = useState<Modal | null>(null)
-  const [otherTier, setOtherTier] = useState<Tier | null>(null)
-  const [otherNote, setOtherNote] = useState('')
+  const [scanMsg, setScanMsg] = useState('')
+  const [note, setNote] = useState('')
+  const [stripPaused, setStripPaused] = useState(false)
+  const [retake, setRetake] = useState<number | null>(null)
   const [pasteOpen, setPasteOpen] = useState(false)
   const [paste, setPaste] = useState('')
+  const [pull, setPull] = useState(0)
+  const pullStart = useRef<number | null>(null)
+  const noteTimer = useRef<ReturnType<typeof setTimeout>>()
 
   const p = useMemo(() => plan(lots, overrides), [lots, overrides])
   const hasLots = lots.length > 0
+  const onResult = !scanning && tab === 'scan' && screen === 'result' && hasLots
+  const spotEntry = spot ? log.find(e => e.ts === spot && statusOf(e) === 'unconfirmed') : undefined
+  const spotShowing = scanning && !!spotEntry
 
   const go = (s: Screen) => { setScreen(s); window.scrollTo(0, 0) }
 
-  // ---- lot list ----
-
-  const addText = (text: string) => {
-    const t = text.trim()
-    if (!t) return
-    const all = raw ? `${raw}\n${t}` : t
-    const parsed = parseLots(all)
-    setRaw(all)
-    setLots(prev => [...prev, ...parsed.filter(l => !prev.some(x => x.id === l.id) && !dismissed.has(l.id))])
+  const showNote = (text: string) => {
+    setNote(text)
+    clearTimeout(noteTimer.current)
+    noteTimer.current = setTimeout(() => setNote(''), 2500)
   }
+
+  // ---- pages and lots ----
+
+  // Add (or, for a retake, replace) a page. Returns how many new lots it added.
+  const addPage = (text: string, lines: Capture['lines'], target?: number): number => {
+    const next = [...pages]
+    const idx = target ?? next.length
+    next[idx] = text
+    const parsed = parseLots(next.filter(Boolean).join('\n'))
+    const fresh = parsed.filter(l => !lots.some(x => x.id === l.id) && !dismissed.has(l.id))
+    if (!fresh.length && target === undefined) return 0 // same page still in view: ignore
+    setPages(next)
+    setLots([...lots, ...fresh])
+    setLotPage(m => ({ ...m, ...Object.fromEntries(fresh.map(l => [l.id, idx])) }))
+    setChecks(c => ({ ...c, ...checkLots(fresh, lines) }))
+    return fresh.length
+  }
+
+  const onCapture = (c: Capture) => {
+    if (scanning) {
+      if (!c.lots.length) { setScanMsg('No lots found. Move closer, add light, hold the sheet flat.'); return }
+      const added = addPage(c.text, c.lines, retake ?? undefined)
+      setRetake(null); setScanMsg('')
+      setScanning(false); setTab('scan'); go('result')
+      showNote(added ? `+${plural(added, 'lot')}` : 'No new lots on that page')
+    } else {
+      const added = addPage(c.text, c.lines)
+      if (added) showNote(`+${plural(added, 'lot')}`)
+    }
+  }
+
+  const scan = useLiveScan({
+    camera: scanning || onResult,
+    reading: (scanning && !spotShowing) || (onResult && !stripPaused && !modal),
+    onCapture,
+  })
 
   const addLot = (d: LotDraft): string | null => {
     const l = draftToLot(d)
@@ -119,18 +173,36 @@ export default function App() {
     const l = draftToLot(d, old)
     if (l.id !== id && lots.some(x => x.id === l.id)) return `Lot ${l.lot} is already on the list.`
     setLots(prev => prev.map(x => (x.id === id ? l : x)))
-    if (l.id !== id) setDismissed(prev => new Set(prev).add(id))
+    setChecks(c => { const { [id]: _, ...rest } = c; return rest })
+    if (l.id !== id) {
+      setDismissed(prev => new Set(prev).add(id))
+      setLotPage(m => ({ ...m, [l.id]: m[id] }))
+    }
     return null
   }
 
   const deleteLot = (id: string) => {
     setLots(prev => prev.filter(x => x.id !== id))
     setDismissed(prev => new Set(prev).add(id))
+    setChecks(c => { const { [id]: _, ...rest } = c; return rest })
+  }
+
+  // Drop a page's lots and rescan it; the next full-screen capture replaces that page.
+  const retakePage = (k: number) => {
+    const gone = new Set(lots.filter(l => lotPage[l.id] === k).map(l => l.id))
+    setLots(prev => prev.filter(l => !gone.has(l.id)))
+    setChecks(c => Object.fromEntries(Object.entries(c).filter(([id]) => !gone.has(id))))
+    setPages(prev => prev.map((t, i) => (i === k ? '' : t)))
+    setRetake(k)
+    setModal(null)
+    scan.resetPage()
+    setScanning(true)
   }
 
   const clearPickup = () => {
-    setRaw(''); setLots([]); setDismissed(new Set()); setOverrides({}); setPicked(new Set())
-    setPaste(''); setPasteOpen(false)
+    setPages([]); setLots([]); setDismissed(new Set()); setLotPage({}); setChecks({})
+    setOverrides({}); setPicked(new Set()); setCorrection(null); setRetake(null)
+    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg('')
   }
 
   const cycleSize = (id: string, current: Size) => {
@@ -145,32 +217,37 @@ export default function App() {
     return next
   })
 
-  // ---- pickups and the "what did you use?" follow-up ----
+  // ---- pickups and feedback ----
 
-  const donePicking = () => {
-    const pd = makePending(p, overrides)
-    setPending(pd); savePending(pd)
-    clearPickup(); go('pickup')
+  // Log the current pickup (unconfirmed unless "Wrong?" was used) and go back to the scanner.
+  const newPickup = () => {
+    if (hasLots) {
+      const e = makeLogEntry(p, overrides, correction)
+      const next = [...log, e]
+      setLog(next); saveLog(next)
+      if (!correction && shouldSpotCheck()) { setSpot(e.ts); saveSpotCheck(e.ts); setSpotStep('ask') }
+    }
+    clearPickup()
+    scan.resetPage()
+    setModal(null)
+    setTab('scan'); go('idle')
+    setScanning(true)
   }
 
-  // Starting a new pickup first asks about the last one (if unanswered), then continues.
-  const startPickup = (then: () => void) => {
-    if (pending && !hasLots) {
-      setOtherTier(null); setOtherNote('')
-      setModal({ kind: 'followup', step: 'ask', then })
-    } else then()
-  }
-
-  const answer = (actual: Tier | null, note = '') => {
-    if (pending && actual) {
-      const next = [...log, resolvePending(pending, actual, note)]
+  const answerSpot = (actual: Tier | null) => {
+    if (spotEntry && actual) {
+      const next = log.map(e => (e.ts === spotEntry.ts ? answerEntry(e, actual) : e))
       setLog(next); saveLog(next)
     }
-    setPending(null); savePending(null)
-    const then = modal?.kind === 'followup' ? modal.then : null
-    setModal(null)
-    then?.()
+    setSpot(null); saveSpotCheck(null); setSpotStep('ask')
   }
+
+  const closeScanner = () => {
+    setScanning(false); setScanMsg(''); setRetake(null)
+    go(hasLots ? 'result' : 'idle')
+  }
+
+  const typeInstead = () => { setScanning(false); setScanMsg(''); setTab('scan'); go('entry') }
 
   const exportCsv = async () => {
     const csv = toCsv(log)
@@ -184,9 +261,30 @@ export default function App() {
     a.href = URL.createObjectURL(file); a.download = name; a.click()
   }
 
+  // Pull down from the top of the result screen to start a new pickup.
+  const onTouchStart = (e: TouchEvent) => { pullStart.current = window.scrollY <= 0 ? e.touches[0].clientY : null }
+  const onTouchMove = (e: TouchEvent) => {
+    if (pullStart.current === null) return
+    const dy = e.touches[0].clientY - pullStart.current
+    setPull(dy > 0 ? Math.min(dy, 160) : 0)
+  }
+  const onTouchEnd = () => {
+    if (pull >= PULL_TO_NEW) newPickup()
+    setPull(0); pullStart.current = null
+  }
+
   const today = log.filter(e => isToday(e.ts)).reverse()
-  const misses = log.filter(e => e.predicted !== e.actual).reverse()
-  const matchPct = log.length ? Math.round(((log.length - misses.length) / log.length) * 100) : 0
+  const decided = log.filter(isDecided)
+  const misses = decided.filter(e => e.actual !== e.predicted).reverse()
+  const unconfirmed = log.length - decided.length
+  const matchPct = decided.length ? Math.round(((decided.length - misses.length) / decided.length) * 100) : 0
+
+  const statusLine = (e: LogEntry) => {
+    const s = statusOf(e)
+    return s === 'unconfirmed' ? `Suggested ${TIER_LABEL[e.predicted]} · not confirmed`
+      : s === 'confirmed' ? 'Matched'
+      : `Suggested ${TIER_LABEL[e.predicted]}`
+  }
 
   // ---------- pieces ----------
 
@@ -205,55 +303,27 @@ export default function App() {
 
   // ---------- screens ----------
 
-  const pickup = (
+  const idle = (
     <>
       <h1 className="large-title">Pickup</h1>
-
       <div className="group scan-card">
         <div className="scan-icon"><CameraIcon size={40} /></div>
-        <p className="scan-hint">Photograph the pick sheet. The photo stays on this phone.</p>
-        <button className={hasLots ? 'btn secondary' : 'btn primary'} onClick={() => startPickup(() => setScanning(true))}>
-          {hasLots ? 'Scan Another Page' : 'Scan Pick Sheet'}
-        </button>
+        <p className="scan-hint">Point the camera at the pick sheet. It reads the lots by itself; the photo stays on this phone.</p>
+        <button className="btn primary" onClick={() => setScanning(true)}>Scan Pick Sheet</button>
       </div>
-      <button className="link entry-link" onClick={() => startPickup(() => go('entry'))}>
-        {hasLots ? 'Type More Lots' : 'Enter Lot Numbers'}
-      </button>
-
-      {hasLots && (
-        <>
-          <div className="group-header">{plural(lots.length, 'Lot')}</div>
-          {lotRows(id => setModal({ kind: 'edit', id }))}
-          <div className="group-footer split">
-            <span>Check the list against the sheet.</span>
-            <button className="link small" onClick={clearPickup}>Clear</button>
-          </div>
-          <div className="actions">
-            <button className="btn primary" onClick={() => go('result')}>Show Equipment</button>
-          </div>
-        </>
-      )}
+      <button className="link entry-link small-link" onClick={typeInstead}>Can’t scan?</button>
 
       <div className="group-header">Today</div>
       <div className="group">
-        {pending && (
-          <div className="cell">
-            <div className="cell-body">
-              <div className="truncate">{lotList(pending)}</div>
-              <div className="sub">{time(pending.ts)} · We’ll ask what you used when you start the next pickup</div>
-            </div>
-            <span className="detail">{TIER_LABEL[pending.predicted]}?</span>
-          </div>
-        )}
-        {today.length === 0 && !pending ? (
-          <div className="cell secondary">No pickups logged yet today.</div>
+        {today.length === 0 ? (
+          <div className="cell secondary">No pickups yet today.</div>
         ) : today.map(e => (
           <div key={e.ts} className="cell">
             <div className="cell-body">
               <div className="truncate">{lotList(e)}</div>
-              <div className="sub">{time(e.ts)} · {e.predicted === e.actual ? 'Matched' : `Suggested ${TIER_LABEL[e.predicted]}`}</div>
+              <div className="sub">{time(e.ts)} · {statusLine(e)}</div>
             </div>
-            <span className="detail">{TIER_LABEL[e.actual]}</span>
+            <span className="detail">{e.actual ? TIER_LABEL[e.actual] : `${TIER_LABEL[e.predicted]}?`}</span>
           </div>
         ))}
       </div>
@@ -263,9 +333,9 @@ export default function App() {
   const entry = (
     <>
       <nav className="nav">
-        <button className="link back" onClick={() => go('pickup')}><Chevron left /> Pickup</button>
+        <button className="link back" onClick={() => setScanning(true)}><Chevron left /> Scan</button>
       </nav>
-      <h1 className="large-title compact">Enter Lots</h1>
+      <h1 className="large-title compact">Type Lots</h1>
 
       {hasLots && (
         <>
@@ -303,7 +373,9 @@ export default function App() {
             />
           </div>
           <div className="actions">
-            <button className="btn secondary" disabled={!paste.trim()} onClick={() => { addText(paste); setPaste('') }}>Add Pasted Lots</button>
+            <button className="btn secondary" disabled={!paste.trim()} onClick={() => { addPage(paste.trim(), []); setPaste('') }}>
+              Add Pasted Lots
+            </button>
           </div>
         </>
       )}
@@ -311,15 +383,26 @@ export default function App() {
   )
 
   const result = (
-    <>
-      <nav className="nav">
-        <button className="link back" onClick={() => go('pickup')}><Chevron left /> Pickup</button>
-      </nav>
+    <div onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
+      {pull > 20 && (
+        <div className="pull-hint" style={{ height: pull / 2 }}>
+          {pull >= PULL_TO_NEW ? 'Release for new pickup' : 'Pull down for new pickup'}
+        </div>
+      )}
+
+      <ScanStrip
+        scan={scan}
+        paused={stripPaused}
+        note={note}
+        onTogglePause={() => setStripPaused(v => !v)}
+        onExpand={() => { scan.resetPage(); setScanning(true) }}
+      />
 
       <div className="hero">
         <div className="hero-label">Bring</div>
         <div className="hero-tier">{TIER_LABEL[p.tier]}{p.pallets > 1 ? ` ×${p.pallets}` : ''}</div>
         <div className="hero-reason">{p.reasons[0]}</div>
+        {correction && <div className="hero-reason">You used: {TIER_LABEL[correction]}</div>}
       </div>
 
       {p.byZone.map(([zone, items]) => (
@@ -328,6 +411,7 @@ export default function App() {
           <div className="group">
             {items.map(i => {
               const done = picked.has(i.id)
+              const check = checks[i.id]
               return (
                 <div key={i.id} className={`cell lead ${done ? 'done' : ''}`}>
                   <button
@@ -342,6 +426,11 @@ export default function App() {
                     <div className="truncate"><b>{i.lot}</b>{i.qty > 1 ? ` ×${i.qty}` : ''} {i.text || <span className="secondary">(no title)</span>}</div>
                     <div className="sub truncate">{SIZE_LABEL[i.size]} · {i.reason}</div>
                   </div>
+                  {check && (
+                    <button className="check-tag" onClick={() => setModal({ kind: 'check', id: i.id })} aria-label={`Check lot ${i.lot}: the scan wasn’t sure`}>
+                      Check
+                    </button>
+                  )}
                   <button
                     className="size"
                     onClick={() => cycleSize(i.id, i.size)}
@@ -365,13 +454,16 @@ export default function App() {
         </button>
       </div>
       <div className="group-footer">
-        {picked.size} of {p.items.length} picked. Tap a size to correct it; “?” means it was guessed.
+        {picked.size} of {p.items.length} picked (optional). Point the camera strip at the next page to add it.
       </div>
 
-      <div className="actions">
-        <button className="btn primary" onClick={donePicking}>Done Picking</button>
+      <div className="bottom-bar">
+        <button className="btn secondary" onClick={() => setModal({ kind: 'wrong' })}>
+          {correction ? `Used ${TIER_LABEL[correction]}` : 'Wrong?'}
+        </button>
+        <button className="btn primary" onClick={newPickup}>New Pickup</button>
       </div>
-    </>
+    </div>
   )
 
   const logScreen = (
@@ -380,9 +472,10 @@ export default function App() {
 
       <div className="group">
         <div className="cell stat">
-          <div className="stat-value">{log.length ? `${matchPct}%` : '—'}</div>
+          <div className="stat-value">{decided.length ? `${matchPct}%` : '—'}</div>
           <div className="sub">
-            {log.length ? `Matched ${log.length - misses.length} of ${log.length} orders` : 'No orders logged yet'}
+            {decided.length ? `Matched ${decided.length - misses.length} of ${decided.length} confirmed` : 'No confirmed pickups yet'}
+            {unconfirmed ? ` · ${unconfirmed} not confirmed` : ''}
           </div>
         </div>
       </div>
@@ -396,7 +489,7 @@ export default function App() {
             <div className="cell-body">
               <div className="truncate">{lotList(e)}</div>
               <div className="sub">
-                Suggested {TIER_LABEL[e.predicted]} · Used {TIER_LABEL[e.actual]}
+                Suggested {TIER_LABEL[e.predicted]} · Used {e.actual ? TIER_LABEL[e.actual] : '?'}
                 {e.note ? ` · ${e.note}` : ''}
               </div>
             </div>
@@ -425,12 +518,14 @@ export default function App() {
     </>
   )
 
-  // ---------- modals ----------
+  // ---------- sheets ----------
 
   const editing = modal?.kind === 'edit' ? lots.find(l => l.id === modal.id) : undefined
+  const checking = modal?.kind === 'check' ? lots.find(l => l.id === modal.id) : undefined
+  const checkInfo = checking ? checks[checking.id] : undefined
 
   const modalView = modal && (
-    <div className="modal" onClick={e => { if (e.target === e.currentTarget && modal.kind !== 'followup') setModal(null) }}>
+    <div className="modal" onClick={e => { if (e.target === e.currentTarget) setModal(null) }}>
       <div className="sheet" role="dialog" aria-modal="true">
         <div className="sheet-grabber" />
 
@@ -462,39 +557,69 @@ export default function App() {
           </>
         )}
 
-        {modal.kind === 'followup' && pending && modal.step === 'ask' && (
+        {modal.kind === 'check' && checking && checkInfo && (
           <>
-            <h2 className="sheet-title">Last pickup: {plural(pending.lots.length, 'lot')}</h2>
-            <p className="sheet-body">Did you use {TIER_LABEL[pending.predicted]}?</p>
-            <button className="btn primary" onClick={() => answer(pending.predicted)}>Yes</button>
-            <button className="btn secondary" onClick={() => setModal({ ...modal, step: 'other' })}>Used Something Else</button>
-            <button className="link sheet-rescan" onClick={() => answer(null)}>Skip</button>
+            <h2 className="sheet-title">Check lot {checking.lot}</h2>
+            <p className="sheet-body secondary">The scan wasn’t sure about this lot number. Is it one of these?</p>
+            {checkInfo.guesses.map(g => (
+              <button key={g} className="btn secondary" onClick={() => { const err = editLot(checking.id, guessDraft(g, checking.text)); if (!err) setModal(null) }}>
+                {g}
+              </button>
+            ))}
+            {lotPage[checking.id] !== undefined && (
+              <button className="btn secondary" onClick={() => retakePage(lotPage[checking.id])}>Retake This Page</button>
+            )}
+            <button className="link sheet-rescan" onClick={() => { setChecks(c => { const { [checking.id]: _, ...rest } = c; return rest }); setModal(null) }}>
+              {checking.lot} Is Right
+            </button>
           </>
         )}
 
-        {modal.kind === 'followup' && pending && modal.step === 'other' && (
+        {modal.kind === 'wrong' && (
           <>
             <h2 className="sheet-title">What did you use?</h2>
             <div className="group">
               {TIERS.map(t => (
-                <button key={t} className="cell tappable" onClick={() => setOtherTier(t)} role="radio" aria-checked={otherTier === t}>
+                <button key={t} className="cell tappable" role="radio" aria-checked={correction === t}
+                  onClick={() => { setCorrection(t === p.tier ? null : t); setModal(null) }}>
                   <span className="cell-body">{TIER_LABEL[t]}</span>
-                  {t === pending.predicted && <span className="detail">Suggested</span>}
-                  <span className="checkmark">{otherTier === t && <CheckIcon />}</span>
+                  {t === p.tier && <span className="detail">Suggested</span>}
+                  <span className="checkmark">{correction === t && <CheckIcon />}</span>
                 </button>
               ))}
             </div>
-            <div className="group">
-              <input
-                className="field"
-                value={otherNote}
-                onChange={e => setOtherNote(e.target.value)}
-                placeholder="Note (optional), e.g. tree box was 80 lb"
-                aria-label="Note (optional)"
-              />
+            <button className="link sheet-rescan" onClick={() => setModal(null)}>Cancel</button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+
+  const spotSheet = spotShowing && spotEntry && (
+    <div className="modal">
+      <div className="sheet" role="dialog" aria-modal="true">
+        <div className="sheet-grabber" />
+        {spotStep === 'ask' ? (
+          <>
+            <h2 className="sheet-title">Was {TIER_LABEL[spotEntry.predicted]} right?</h2>
+            <p className="sheet-body secondary">Last pickup: {lotList(spotEntry)}</p>
+            <div className="sheet-row">
+              <button className="btn secondary" onClick={() => setSpotStep('other')}>No</button>
+              <button className="btn primary" onClick={() => answerSpot(spotEntry.predicted)}>Yes</button>
             </div>
-            <button className="btn primary" disabled={!otherTier} onClick={() => answer(otherTier, otherNote)}>Save</button>
-            <button className="link sheet-rescan" onClick={() => setModal({ ...modal, step: 'ask' })}>Back</button>
+            <button className="link sheet-rescan" onClick={() => answerSpot(null)}>Skip</button>
+          </>
+        ) : (
+          <>
+            <h2 className="sheet-title">What did you use?</h2>
+            <div className="group">
+              {TIERS.filter(t => t !== spotEntry.predicted).map(t => (
+                <button key={t} className="cell tappable" onClick={() => answerSpot(t)}>
+                  <span className="cell-body">{TIER_LABEL[t]}</span>
+                </button>
+              ))}
+            </div>
+            <button className="link sheet-rescan" onClick={() => setSpotStep('ask')}>Back</button>
           </>
         )}
       </div>
@@ -503,13 +628,17 @@ export default function App() {
 
   return (
     <>
-      {scanning && <Scanner onAdd={addText} onClose={() => setScanning(false)} />}
+      {scanning && (
+        <Scanner scan={scan} message={scanMsg} onClose={closeScanner} onType={typeInstead}>
+          {spotSheet}
+        </Scanner>
+      )}
       {modalView}
-      <main>
+      <main className={onResult ? 'with-bar' : ''}>
         {tab === 'log' ? logScreen
           : screen === 'result' && hasLots ? result
           : screen === 'entry' ? entry
-          : pickup}
+          : idle}
       </main>
 
       <nav className="tab-bar" aria-label="Tabs">
