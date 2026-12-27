@@ -166,6 +166,46 @@ export function pack(boxes: Box[], v: Vehicle): PackResult {
 
 const short = (t: string) => (t.length > 40 ? t.slice(0, 39) + '…' : t) || 'no title'
 
+// ---------- picker equipment decks ----------
+
+export interface Deck extends Vehicle {
+  overhang: number // inches a load may stick out past each edge of the deck
+}
+
+// APPROXIMATE deck sizes for the picker's equipment (l x w, h = practical stack limit).
+// Measure the real carts and adjust these.
+export const DECKS: Record<'ucart' | 'flat' | 'pallet', Deck> = {
+  ucart: { id: 'ucart', label: 'U-cart deck', l: 48, w: 18, h: 60, openTop: true, overhang: 6 },
+  flat: { id: 'flat', label: 'Flat cart deck', l: 48, w: 24, h: 60, openTop: true, overhang: 6 },
+  pallet: { id: 'pallet', label: '40×48 pallet', l: 48, w: 40, h: 72, openTop: true, overhang: 3 },
+}
+
+export const MAX_PREVIEW_BOXES = 60
+
+// One box per unit: a lot with qty 3 becomes 3 boxes ("1338", "1338#2", "1338#3").
+// `lot` maps each box id back to its lot id. Capped so huge orders stay fast to draw.
+export function boxesFor(lots: Lot[], max = MAX_PREVIEW_BOXES): { boxes: Box[]; lot: Record<string, string> } {
+  const boxes: Box[] = []
+  const lot: Record<string, string> = {}
+  for (const l of lots) {
+    const b = { ...estimateBox(l), id: l.id }
+    for (let i = 1; i <= Math.max(1, l.qty) && boxes.length < max; i++) {
+      const id = i === 1 ? l.id : `${l.id}#${i}`
+      boxes.push({ ...b, id })
+      lot[id] = l.id
+    }
+  }
+  return { boxes, lot }
+}
+
+// Pack onto a deck, letting the load overhang each edge by deck.overhang.
+// Placement coordinates are relative to the deck corner, so x/y may be slightly negative.
+export function packOnDeck(boxes: Box[], deck: Deck): PackResult {
+  const o = deck.overhang
+  const r = pack(boxes, { ...deck, l: deck.l + 2 * o, w: deck.w + 2 * o })
+  return { ...r, placements: r.placements.map(p => ({ ...p, x: p.x - o, y: p.y - o })) }
+}
+
 // Smallest vehicle (by cargo volume) that fits everything, or null if none does.
 export function smallestVehicleThatFits(boxes: Box[], vehicles: Vehicle[] = VEHICLES): Vehicle | null {
   const bySize = [...vehicles].sort((a, b) => a.l * a.w * a.h - b.l * b.w * b.h)

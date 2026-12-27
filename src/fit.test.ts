@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseLots } from './engine'
-import { estimateBox, pack, smallestVehicleThatFits, VEHICLES, type Placement, type Vehicle } from './fit'
+import { boxesFor, DECKS, estimateBox, pack, packOnDeck, smallestVehicleThatFits, VEHICLES, type Placement, type Vehicle } from './fit'
 
 const boxes = (s: string) => parseLots(s).map(estimateBox)
 const vehicle = (id: string) => VEHICLES.find(v => v.id === id)!
@@ -70,5 +70,32 @@ describe('pack', () => {
   it('placements never overlap and stay inside the cargo', () => {
     const b = boxes(Array.from({ length: 30 }, (_, i) => `${100 + i} ${['Drill', 'Microwave', 'Shelving', 'Clip Light'][i % 4]}`).join('\n'))
     for (const v of VEHICLES) assertValid(pack(b, v).placements, v)
+  })
+})
+
+describe('equipment decks (load preview)', () => {
+  it('boxesFor makes one box per unit of qty', () => {
+    const { boxes, lot } = boxesFor(parseLots('170t DEWALT Circular Saw\n3\n22r Shelving'))
+    expect(boxes.map(b => b.id)).toEqual(['170t', '170t#2', '170t#3', '22r'])
+    expect(lot['170t#3']).toBe('170t')
+  })
+
+  it('caps the number of boxes', () => {
+    expect(boxesFor(parseLots('170t Saw\n20\n171t Saw\n20\n172t Saw\n20\n173t Saw\n20'), 50).boxes).toHaveLength(50)
+  })
+
+  it('the 9 ft tree order fits a flat cart deck (with overhang), inside deck ± overhang', () => {
+    const d = DECKS.flat
+    const r = packOnDeck(boxesFor(parseLots(TREE_ORDER)).boxes, d)
+    expect(r.fits).toBe(true)
+    for (const p of r.placements) {
+      expect(p.x).toBeGreaterThanOrEqual(-d.overhang); expect(p.y).toBeGreaterThanOrEqual(-d.overhang)
+      expect(p.x + p.l).toBeLessThanOrEqual(d.l + d.overhang); expect(p.y + p.w).toBeLessThanOrEqual(d.w + d.overhang)
+      expect(p.z + p.h).toBeLessThanOrEqual(d.h)
+    }
+  })
+
+  it('pallet deck is 40x48', () => {
+    expect([DECKS.pallet.l, DECKS.pallet.w].sort()).toEqual([40, 48])
   })
 })

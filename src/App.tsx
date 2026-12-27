@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type TouchEvent } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState, type TouchEvent } from 'react'
 import { parseLots, plan, SUFFIX_ZONE, ZONE_LABEL, type Lot, type Size, type Tier } from './engine'
 import {
   answerEntry, isDecided, loadLog, loadSpotCheck, makeLogEntry, saveLog, saveSpotCheck,
@@ -10,6 +10,11 @@ import { useLiveScan, type Capture } from './useLiveScan'
 import Scanner from './Scanner'
 import ScanStrip from './ScanStrip'
 import LotEditor, { type LotDraft } from './LotEditor'
+import Boundary from './Boundary'
+import { boxesFor, DECKS, packOnDeck } from './fit'
+
+// three.js is large: only load it when someone opens "Show load".
+const Load3D = lazy(() => import('./Load3D'))
 
 type Tab = 'scan' | 'log'
 type Screen = 'idle' | 'entry' | 'result'
@@ -25,7 +30,7 @@ const isToday = (ts: string) => new Date(ts).toDateString() === new Date().toDat
 const lotList = (e: { lots: { lot: string }[] }) => e.lots.map(l => l.lot).join(', ')
 const time = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 const day = (ts: string) => new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' })
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : /x$/.test(word) ? 'es' : 's'}`
 
 // Build a lot from the keypad. When editing, keep the original's auction and qty.
 function draftToLot(d: LotDraft, base?: Lot): Lot {
@@ -110,8 +115,21 @@ export default function App() {
   const pullStart = useRef<number | null>(null)
   const noteTimer = useRef<ReturnType<typeof setTimeout>>()
 
+  const [showLoad, setShowLoad] = useState(false)
+
   const p = useMemo(() => plan(lots, overrides), [lots, overrides])
   const hasLots = lots.length > 0
+
+  // Load preview: the recommended equipment's deck with this order's boxes packed on it.
+  // Only computed while "Show load" is open.
+  const load = useMemo(() => {
+    if (!showLoad || p.tier === 'hand') return null
+    const deck = DECKS[p.tier]
+    const { boxes, lot } = boxesFor(lots)
+    const r = packOnDeck(boxes, deck)
+    const lotNo = Object.fromEntries(lots.map(l => [l.id, l.lot]))
+    return { deck, r, lot, lotNo, boxes, unplaced: boxes.filter(b => r.unplaced.includes(b.id)) }
+  }, [showLoad, p.tier, lots])
   const onResult = !scanning && tab === 'scan' && screen === 'result' && hasLots
   const spotEntry = spot ? log.find(e => e.ts === spot && statusOf(e) === 'unconfirmed') : undefined
   const spotShowing = scanning && !!spotEntry
@@ -202,7 +220,7 @@ export default function App() {
   const clearPickup = () => {
     setPages([]); setLots([]); setDismissed(new Set()); setLotPage({}); setChecks({})
     setOverrides({}); setPicked(new Set()); setCorrection(null); setRetake(null)
-    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg('')
+    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false)
   }
 
   const cycleSize = (id: string, current: Size) => {
@@ -404,6 +422,39 @@ export default function App() {
         <div className="hero-reason">{p.reasons[0]}</div>
         {correction && <div className="hero-reason">You used: {TIER_LABEL[correction]}</div>}
       </div>
+
+      {p.tier !== 'hand' && (
+        <div className="group load-group">
+          <button className="cell tappable" onClick={() => setShowLoad(v => !v)} aria-expanded={showLoad}>
+            <span className="cell-body">Show load</span>
+            <span className={`detail disclosure ${showLoad ? 'open' : ''}`}><Chevron /></span>
+          </button>
+          {showLoad && load && (
+            <div className="load-body">
+              <Boundary fallback={<p className="load-msg">3D preview isn’t available on this device.</p>}>
+                <Suspense fallback={<p className="load-msg">Loading 3D…</p>}>
+                  <Load3D
+                    cargo={load.deck}
+                    kind="deck"
+                    floorThickness={p.tier === 'pallet' ? 5 : 2}
+                    placements={load.r.placements}
+                    unplaced={load.unplaced}
+                    label={id => load.lotNo[load.lot[id]] ?? id}
+                    description={`${load.deck.label} with ${plural(load.boxes.length, 'box')}${load.unplaced.length ? `, ${load.unplaced.length} don't fit` : ''}`}
+                  />
+                </Suspense>
+              </Boundary>
+              <p className="load-caption">
+                {load.deck.label}, about {load.deck.l}×{load.deck.w} in. {load.r.fits
+                  ? `All ${plural(load.boxes.length, 'box')} fit.`
+                  : `${plural(load.unplaced.length, 'box')} won’t fit (red).`}
+                {p.pallets > 1 ? ` Shows one pallet; this order needs about ${p.pallets}.` : ''}
+              </p>
+              <p className="load-caption secondary">Sizes are estimated from the listings. Drag to rotate.</p>
+            </div>
+          )}
+        </div>
+      )}
 
       {p.byZone.map(([zone, items]) => (
         <div key={zone}>

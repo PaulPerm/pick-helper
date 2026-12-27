@@ -270,3 +270,18 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
 }
 .bottom-bar .btn.secondary { flex: 0 0 auto; width: auto; padding: 0 18px; background: var(--card); }
 .bottom-bar .btn.primary { flex: 1; }
+
+/* ---------- load preview (3D) ---------- */
+.load-group { margin-top: 16px; }
+.disclosure svg { transition: transform .2s; }
+.disclosure.open svg { transform: rotate(90deg); }
+.load-body { padding: 0 16px 14px; }
+.load3d { width: 100%; touch-action: none; border-radius: 10px; background: #FAFAFC; }
+.load-msg { margin: 0; padding: 24px 0; text-align: center; color: var(--secondary); font-size: 15px; }
+.load-caption { margin: 8px 0 0; font-size: 13px; }
+.box-label {
+  pointer-events: none; user-select: none; white-space: nowrap;
+  font: 600 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+  color: var(--label); background: #fff; border: 1px solid #3C3C43; border-radius: 6px; padding: 1px 4px;
+}
+.box-label.bad { color: var(--destructive); border-color: var(--destructive); }
