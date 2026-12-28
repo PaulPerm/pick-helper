@@ -75,6 +75,7 @@ export interface Box {
   long?: boolean      // a long item: lies lengthwise and may overhang the deck ends
   stackable?: boolean // identical ones can be stacked into one bundle (long-handled tools)
   upright?: boolean   // never tip: its tallest side stays up (fridge, washer, paint...)
+  noTop?: boolean     // nothing may be stacked on it (a heavy skid of tile, stone...)
   bundle?: { count: number; lots: string[]; name: string } // several identical items packed as one
 }
 

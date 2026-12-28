@@ -59,18 +59,28 @@ Each lot gets a size S / M / L / XL (`sizeLot`): first matching `KEYWORDS` rule 
 exclusions), bumped up by dimensions in the title (`dimsInches`), else a default for its zone
 (marked not confident). Points per item: **S 1, M 2, L 8, XL 20**, times qty.
 
-`plan()` picks the tier, first match wins (all numbers in `RULES`):
+`plan()` returns a **combo** (mixed equipment per pickup, `src/combo.ts`): e.g. "Pallet + U-boat",
+"2 U-boats", "Electric jack + U-boat". `plan().tier` is the biggest piece in it (used by the
+known-orders score).
 
-1. No items → By hand
-2. A skid lot that weighs ≥ 1500 lb or is tile / flooring / laminate / vinyl plank / stone /
-   pavers / concrete / mortar / grout / underlayment, or ≥ 2000 lb in total → **Electric jack**
-3. All S and total ≤ 2 pts → By hand
-4. Any XL or skid lot → **Pallet + jack**
-5. The order doesn't pack on ONE U-boat (packer: deck, stack height, 1200 lb) → Pallet + jack
-6. Counting only lots whose box is a keyword size-class guess: > 11 pts or any L → Pallet + jack
-   (lots with title/listing dims, a specific box rule, a confident catalog size or a size set by
-   the picker are left to the packer)
-7. Otherwise → **U-boat cart**
+1. No items, or all S and total ≤ 2 pts (no skids) → By hand
+2. Heavy skid lots (≥ 1500 lb, or tile / flooring / laminate / vinyl plank / stone / pavers /
+   concrete / mortar / grout / underlayment) ride electric jacks, and nothing is stacked on them.
+   An order ≥ 2000 lb with no heavy skid uses electric jacks for its pallets.
+3. XL and skid lots must ride a pallet (or electric jack), never a U-boat.
+4. `searchCombos` packs the rest onto candidate combos (U-boats only, max 2; pallets only;
+   pallets + 1–2 U-boats) and keeps the cheapest that fits: cost per unit `COMBO.cost`
+   (hand 0, U-boat 1, pallet 2, electric jack 3); ties → fewer units, then fewer U-boats.
+   Each combo is packed two ways (small / light / long items to the U-boat first, or pallets
+   first with the overflow to the U-boat) and the better split is kept.
+5. When lots sized only by title keywords total > 11 pts or include an L, "U-boats only" is not
+   allowed (the keyword guesses are too rough to trust the packer alone).
+
+The result screen shows the combo as the headline and the lots grouped by unit ("On pallet 1",
+"On the U-boat"), each group in zone order. The load view draws every unit side by side and its
+chips preview the other combos tried (red when they don't fit). The log stores combos
+(predicted and actual); old single-tier entries are migrated, and Trial Stats counts a match
+only when the whole combo matches.
 
 Weights: catalog weight, else a weight in the title, else a guess per size (`RULES.weightLb`); a
 skid of heavy material with no weight counts as 1500 lb. Equipment sizes and limits (U-boat deck

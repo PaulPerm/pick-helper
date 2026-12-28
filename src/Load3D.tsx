@@ -10,8 +10,7 @@ import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Edges, Html, OrbitControls } from '@react-three/drei'
 import { JACK_PARTS, UCART_PARTS, type Equipment } from './equipment'
 import type { Box } from './fit'
-import { layoutScene, PERSON_IN, PERSON_R, type Placed } from './loadLayout'
-import type { PackedBox } from './pack'
+import { layoutScene, PERSON_IN, PERSON_R, type Placed, type ViewUnit } from './loadLayout'
 
 const S = 1 / 12        // inches -> scene units (feet)
 const CARDBOARD = ['#D8B88A', '#CDAE80', '#E2C79F']
@@ -21,14 +20,14 @@ const STEEL = '#9A9DA1', STEEL_DARK = '#5F6266', WHEEL = '#E8590C', RUBBER = '#2
 const JACK_BLUE = '#1F5FBF', JACK_ORANGE = '#F08C00', JACK_BLACK = '#1E1E21'
 
 export interface Load3DProps {
-  equip: Equipment
-  units: number
-  boxes: PackedBox[]
+  units: ViewUnit[]       // each cart / pallet with its boxes, drawn side by side
   unplaced: Box[]
   label: (boxId: string) => string
   selected?: string | null
   lowConf?: Set<string>   // box ids whose size is a low-confidence guess: drawn with a dashed outline
   onSelect?: (boxId: string | null) => void
+  selectedUnit?: number | null
+  onSelectUnit?: (unit: number | null) => void
   person?: boolean
   height?: number
   description: string // read by screen readers in place of the picture
@@ -273,32 +272,40 @@ function BoxMesh({ b, color, edge, label, onSelect, selected, showLabel = true, 
 }
 
 export default function Load3D(props: Load3DProps) {
-  const { equip, units, boxes, unplaced, label, selected, onSelect, lowConf, person = true, height = 280, description } = props
-  const scene = useMemo(() => layoutScene(equip, units, boxes, unplaced, person), [equip, units, boxes, unplaced, person])
-  const packed = useMemo(() => new Map(boxes.map(b => [b.id, b])), [boxes])
+  const { units, unplaced, label, selected, onSelect, selectedUnit, onSelectUnit, lowConf, person = true, height = 280, description } = props
+  const scene = useMemo(() => layoutScene(units, unplaced, person), [units, unplaced, person])
   const { minX, maxX, minY, maxY, maxZ } = scene.bounds
   const spanX = maxX - minX, spanY = maxY - minY
   const extent = Math.hypot(spanX, spanY, maxZ) * S
+  const unitClick = (i: number) => (e: ThreeEvent<MouseEvent>) => {
+    if (e.delta > 4) return // a drag, not a tap
+    e.stopPropagation()
+    onSelect?.(null)
+    onSelectUnit?.(selectedUnit === i ? null : i)
+  }
 
   return (
     <div className="load3d" style={{ height }} role="img" aria-label={description}>
       <Canvas orthographic frameloop="demand" dpr={[1, 2]} camera={{ position: [10, 8, 10], zoom: 40, near: -500, far: 500 }}
-        onPointerMissed={() => onSelect?.(null)}>
+        onPointerMissed={() => { onSelect?.(null); onSelectUnit?.(null) }}>
         <FitCamera extent={extent} />
         <ambientLight intensity={1.5} />
         <directionalLight position={[4, 10, 6]} intensity={1.3} />
         <group position={pos(-(minX + spanX / 2), -(minY + spanY / 2), -maxZ / 2)}>
           {person && <Person x={scene.person.x} y={scene.person.y} />}
-          {Array.from({ length: Math.max(1, units) }, (_, u) => (
-            <group key={u} position={pos(0, u * scene.pitch, 0)}>
-              {equip.pallet ? <><Pallet l={equip.deck.l} w={equip.deck.w} /><Jack equip={equip} /></> : <UBoat equip={equip} />}
+          {scene.units.map((u, i) => (
+            <group key={i} position={pos(0, u.y, 0)} onClick={unitClick(i)}>
+              {u.equip.pallet ? <><Pallet l={u.equip.deck.l} w={u.equip.deck.w} /><Jack equip={u.equip} /></> : <UBoat equip={u.equip} />}
+              {selectedUnit === i && <Slab x={-1} y={-1} z={0} l={u.equip.deck.l + 2} w={u.equip.deck.w + 2} h={0.4} color="#0A84FF" />}
             </group>
           ))}
           {scene.boxes.map((b, i) => {
-            const pb = packed.get(b.id)!
+            const pb = scene.packed.get(b.id)!
+            const flag = scene.units[b.unit].equip.longFlag
             return (
-              <BoxMesh key={b.id} b={b} label={label(b.id)} onSelect={onSelect} selected={selected === b.id} showLabel={!scene.covered.has(b.id)} dashed={!!lowConf?.has(b.id)}
-                color={CARDBOARD[i % CARDBOARD.length]} edge={pb.long && pb.overhang > equip.longFlag ? AMBER : '#5A4630'} />
+              <BoxMesh key={b.id} b={b} label={label(b.id)} onSelect={id => { onSelectUnit?.(null); onSelect?.(id) }} selected={selected === b.id}
+                showLabel={!scene.covered.has(b.id)} dashed={!!lowConf?.has(b.id)}
+                color={CARDBOARD[i % CARDBOARD.length]} edge={pb.long && pb.overhang > flag ? AMBER : '#5A4630'} />
             )
           })}
           {scene.outside.map(p => (

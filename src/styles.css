@@ -310,3 +310,24 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
 .load-iso { display: block; width: 100%; border-radius: 10px; background: #FAFAFC; }
 .iso-label { font-weight: 700; fill: #1C1C1E; paint-order: stroke; stroke: #fff; cursor: pointer; }
 .iso-label.bad { fill: var(--destructive); }
+
+/* ---------- combo chips (load view) + combo picker ---------- */
+.chips { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.chips::-webkit-scrollbar { display: none; }
+.chip {
+  flex: none; padding: 7px 12px; border-radius: 16px; border: 1px solid var(--separator); background: var(--card);
+  font: inherit; font-size: 14px; font-weight: 600; color: var(--label); white-space: nowrap;
+}
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip.bad { color: var(--destructive); }
+.chip.on.bad { background: var(--destructive); border-color: var(--destructive); color: #fff; }
+.stepper { display: flex; align-items: center; gap: 4px; }
+.stepper button {
+  width: 44px; height: 32px; border: 0; border-radius: 8px; background: var(--fill); font-size: 20px; font-weight: 600; color: var(--label);
+}
+.stepper button:disabled { opacity: .35; }
+.stepper span { min-width: 22px; text-align: center; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.toggle { width: 51px; height: 31px; border-radius: 16px; background: var(--fill); position: relative; flex: none; transition: background .2s; }
+.toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.2); transition: transform .2s; }
+.toggle.on { background: #34C759; }
+.toggle.on::after { transform: translateX(20px); }

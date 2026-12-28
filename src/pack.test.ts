@@ -88,11 +88,13 @@ describe('pallet packing', () => {
 const SMALL3 = '1t Clip Light\n170t DEWALT Circular Saw\n64pp Eclipse Blackout Eyeshade'
 
 describe('equipment tiers', () => {
-  it('the big test order goes on pallets (3 of them), not a U-boat', () => {
+  it('the big test order goes on 2 pallets + a U-boat (was 3 pallets before mixed equipment)', () => {
     const p = plan(parseLots(BIG_ORDER))
     expect(p.tier).toBe('pallet')
-    expect(p.pallets).toBe(3)
+    expect(p.combo).toEqual({ hand: false, pallet: 2, ucart: 1, heavy: 0 })
+    expect(p.pallets).toBe(2)
     expect(p.load?.units).toBe(3)
+    expect(p.load?.unplaced).toEqual([])
   })
 
   it('a skid of tile needs the electric jack', () => {

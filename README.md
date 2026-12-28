@@ -41,12 +41,12 @@ No backend and no API keys. Everything runs in the browser, and the log is store
 Each lot gets a size from **keywords** (`src/engine.ts` → `KEYWORDS`) and **dims in the title**
 (`32x32`, `9 ft`, `80 in`), whichever is bigger. Points: S=1, M=2, L=8, XL=20.
 
-- heavy skid (≥1500 lb, or tile / flooring / stone / concrete …) or ≥2000 lb total → electric jack
-- all small and ≤2 pts → hand
-- any XL or skid → pallet + jack
-- doesn't pack on one U-boat cart (deck, height, weight) → pallet + jack
-- sizes are only keyword guesses and >11 pts or any large item → pallet + jack
-- otherwise → U-boat cart
+It recommends a **combo** of equipment, e.g. "Pallet + U-boat" or "2 U-boats":
+
+- heavy skids (≥1500 lb, or tile / flooring / stone / concrete …) go on an electric jack, nothing on top
+- skid-size lots go on a pallet, never a U-boat
+- everything is packed onto the cheapest combo that fits (U-boat 1, pallet 2, electric jack 3; max 2 U-boats)
+- all small and ≤2 pts → by hand
 
 The thresholds are in `RULES` at the top of `src/engine.ts`; equipment sizes and weight limits
 are in `src/equipment.ts` (placeholders until measured).

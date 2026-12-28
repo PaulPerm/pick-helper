@@ -1,4 +1,5 @@
 import { get, set } from 'idb-keyval'
+import { comboEqual, comboLabel, singleCombo, type Combo } from './combo'
 import type { Plan, Size, Tier } from './engine'
 
 // unconfirmed: nobody said whether the suggestion was right (never counted as a match)
@@ -8,15 +9,15 @@ export type LogStatus = 'unconfirmed' | 'confirmed' | 'corrected'
 
 export interface LogEntry {
   ts: string
-  predicted: Tier
-  actual: Tier | null   // null while unconfirmed
+  predicted: Combo      // what the app suggested, e.g. 1 pallet + 1 U-boat
+  actual: Combo | null  // what the picker used; null while unconfirmed
   status?: LogStatus    // missing on entries from before statuses existed = confirmed
   points: number
   note: string
   scanMs?: number       // camera open -> first result screen; missing when lots were typed/pasted
   fixes?: number        // lots the picker had to edit, confirm, add, delete or resize
   retrip?: boolean      // "Had to go back for different equipment?" (missing = not answered)
-  migratedFrom?: { predicted: string; actual: string | null } // tiers before a vocabulary change
+  migratedFrom?: { predicted: string; actual: string | null } // single tiers from before combos (and flat carts)
   lots: {
     lot: string; auction?: string; qty?: number; size: Size; guessed: boolean; corrected: boolean; title: string
     est?: Size      // size the app estimated (differs from size when the picker corrected it)
@@ -54,7 +55,7 @@ export async function loadLog(): Promise<LogEntry[]> {
   const legacy = readLegacy()
   try {
     const stored = (await get<LogEntry[]>(IDB_KEY)) ?? []
-    const { entries: all, changed } = migrateTiers(mergeLog(stored, legacy))
+    const { entries: all, changed } = migrateLog(mergeLog(stored, legacy))
     if (legacy.length || changed) {
       await set(IDB_KEY, all)
       try { localStorage.removeItem(LEGACY_KEY) } catch { /* blocked */ } // only after the write succeeded
@@ -63,22 +64,27 @@ export async function loadLog(): Promise<LogEntry[]> {
     return all
   } catch {
     idbOk = false // private mode / IndexedDB blocked: stay on localStorage
-    return migrateTiers(legacy).entries
+    return migrateLog(legacy).entries
   }
 }
 
-// The warehouse has no flat carts: entries that suggested or used one become "pallet" (pallet +
-// jack). The original values stay in migratedFrom and in the note.
-export function migrateTiers(entries: LogEntry[]): { entries: LogEntry[]; changed: boolean } {
+// Old entries stored one equipment tier ('hand' | 'ucart' | 'flat' | 'pallet' | 'heavy'). They
+// become combos of one unit; the warehouse has no flat carts, so 'flat' becomes a pallet (a
+// pallet + jack). The original values stay in migratedFrom, and flat ones are noted.
+type OldEntry = Omit<LogEntry, 'predicted' | 'actual'> & { predicted: Combo | string; actual: Combo | string | null }
+export function migrateLog(entries: (LogEntry | OldEntry)[]): { entries: LogEntry[]; changed: boolean } {
   let changed = false
   const out = entries.map(e => {
-    const was = { predicted: e.predicted as string, actual: e.actual as string | null }
-    if (was.predicted !== 'flat' && was.actual !== 'flat') return e
+    if (typeof e.predicted !== 'string' && typeof e.actual !== 'string') return e as LogEntry
     changed = true
-    const predicted: Tier = was.predicted === 'flat' ? 'pallet' : e.predicted
-    const actual: Tier | null = was.actual === 'flat' ? 'pallet' : e.actual
-    const status: LogStatus | undefined = isDecided(e) && actual ? (actual === predicted ? 'confirmed' : 'corrected') : e.status
-    const note = [e.note, `was: suggested ${was.predicted}${was.actual ? `, used ${was.actual}` : ''}`].filter(Boolean).join(' · ')
+    const was = { predicted: String(e.predicted), actual: e.actual === null ? null : String(e.actual) }
+    const tier = (t: string): Tier => (t === 'flat' ? 'pallet' : (t as Tier))
+    const predicted = singleCombo(tier(was.predicted))
+    const actual = was.actual === null ? null : singleCombo(tier(was.actual))
+    const decided = (e.status ?? 'confirmed') !== 'unconfirmed' && actual
+    const status: LogStatus | undefined = decided ? (comboEqual(actual, predicted) ? 'confirmed' : 'corrected') : e.status
+    const flat = was.predicted === 'flat' || was.actual === 'flat'
+    const note = flat ? [e.note, `was: suggested ${was.predicted}${was.actual ? `, used ${was.actual}` : ''}`].filter(Boolean).join(' · ') : e.note
     return { ...e, predicted, actual, status, note, migratedFrom: e.migratedFrom ?? was }
   })
   return { entries: out, changed }
@@ -115,10 +121,10 @@ export function exportOverdue(entries: LogEntry[], lastExport: string | null, no
 // Log a finished pickup. Without a correction it is "unconfirmed", never assumed correct.
 export interface PickupTiming { scanMs?: number; fixes?: number }
 
-export function makeLogEntry(p: Plan, overrides: Record<string, Size>, correction: Tier | null = null, note = '', timing: PickupTiming = {}): LogEntry {
+export function makeLogEntry(p: Plan, overrides: Record<string, Size>, correction: Combo | null = null, note = '', timing: PickupTiming = {}): LogEntry {
   const base: LogEntry = {
     ts: new Date().toISOString(),
-    predicted: p.tier,
+    predicted: p.combo,
     actual: null,
     status: 'unconfirmed',
     points: p.points,
@@ -142,8 +148,8 @@ export function makeLogEntry(p: Plan, overrides: Record<string, Size>, correctio
 }
 
 // The picker said what they actually used.
-export function answerEntry(e: LogEntry, actual: Tier): LogEntry {
-  return { ...e, actual, status: actual === e.predicted ? 'confirmed' : 'corrected' }
+export function answerEntry(e: LogEntry, actual: Combo): LogEntry {
+  return { ...e, actual, status: comboEqual(actual, e.predicted) ? 'confirmed' : 'corrected' }
 }
 
 // About 1 in 10 unconfirmed pickups get a one-tap "Was X right?" when the next scan starts.
@@ -173,7 +179,7 @@ export function toCsv(entries: LogEntry[]): string {
   const rows = entries.flatMap(e => {
     const decided = isDecided(e)
     return e.lots.map(l => [
-      e.ts, statusOf(e), e.predicted, e.actual ?? '', decided ? e.predicted === e.actual : '', e.points,
+      e.ts, statusOf(e), comboLabel(e.predicted), e.actual ? comboLabel(e.actual) : '', decided ? comboEqual(e.predicted, e.actual!) : '', e.points,
       l.auction ?? '', l.lot, l.qty ?? 1, l.size, l.est ?? l.size, l.src ?? '', l.conf ?? '', l.guessed, l.corrected, l.title, e.note,
       e.scanMs ?? '', e.fixes ?? '', e.retrip ?? '',
     ])
@@ -236,7 +242,7 @@ export function trialStats(entries: LogEntry[]): TrialStats {
     since: entries.length ? entries.reduce((a, e) => (e.ts < a ? e.ts : a), entries[0].ts) : null,
     pickups: entries.length,
     decided: decided.length,
-    correct: decided.filter(e => e.actual === e.predicted).length,
+    correct: decided.filter(e => comboEqual(e.actual!, e.predicted)).length, // the whole combo must match
     retripAnswered: answered.length,
     retrips: answered.filter(e => e.retrip).length,
     scanned: scans.length,

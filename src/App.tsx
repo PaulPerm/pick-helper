@@ -1,18 +1,20 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
-import { parseLots, plan, RULES, SUFFIX_ZONE, ZONE_LABEL, type CatalogSize, type Lot, type Size, type Tier } from './engine'
+import { parseLots, plan, SUFFIX_ZONE, ZONE_LABEL, ZONE_ORDER, type CatalogSize, type Lot, type Size, type SizedLot } from './engine'
 import {
   answerEntry, exportOverdue, isDecided, loadLastExport, loadLog, loadSpotCheck, makeLogEntry, mergeLog, saveLastExport,
   saveLog, saveSpotCheck, sourceMetrics, trialStats,
   shouldSpotCheck, statusOf, toCsv, type LogEntry,
 } from './log'
 import { checkLots, type LotCheck } from './ocrcheck'
-import { TIERS, TIER_LABEL, TIER_SHORT, SIZES, SIZE_LABEL } from './vocab'
+import { SIZES, SIZE_LABEL } from './vocab'
 import { useLiveScan, type Capture } from './useLiveScan'
 import Scanner from './Scanner'
 import ScanStrip from './ScanStrip'
 import LotEditor, { type LotDraft } from './LotEditor'
 import Boundary from './Boundary'
 import LoadIso from './LoadIso'
+import ComboPicker from './ComboPicker'
+import { comboEqual, comboLabel, type Combo, type ComboUnit } from './combo'
 import CatalogPanel from './CatalogPanel'
 import CatalogAdmin from './CatalogAdmin'
 import { enrichedFor, loadCatalogs } from './catalog'
@@ -20,7 +22,6 @@ import { indexCatalogs, snapToCatalog } from './enrich/snap'
 import { FUSE } from './enrich/fuse'
 import type { Catalog } from './enrich/types'
 import { EQUIPMENT, type EquipId } from './equipment'
-import { packLoad } from './pack'
 
 // three.js is large: only load it when someone opens "Show load".
 const Load3D = lazy(() => import('./Load3D'))
@@ -43,6 +44,9 @@ const SOURCE_LABEL: Record<string, string> = {
   keyword: 'Title keywords', package: 'Package size in listing', assembled: 'Assembled size in listing',
   title: 'Size in title', spec: 'Spec lookup', vision: 'Photo/description estimate',
 }
+
+const UNIT_NAME: Record<EquipId, string> = { ucart: 'U-boat', pallet: 'pallet', heavy: 'electric jack' }
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
 
 const PULL_TO_NEW = 110 // px of pull-down on the result screen that starts a new pickup
 
@@ -127,7 +131,7 @@ export default function App() {
   const [checks, setChecks] = useState<Record<string, LotCheck>>({})
   const [overrides, setOverrides] = useState<Record<string, Size>>({})
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [correction, setCorrection] = useState<Tier | null>(null)
+  const [correction, setCorrection] = useState<Combo | null>(null)
   // The log loads from IndexedDB; it is saved on every change, but only after the load finished,
   // so an early write can never replace the stored entries.
   const [log, setLog] = useState<LogEntry[]>([])
@@ -170,7 +174,8 @@ export default function App() {
   })
 
   const [showLoad, setShowLoad] = useState(false)
-  const [viewPick, setViewPick] = useState<EquipId | null>(null) // equipment previewed in the load view
+  const [viewPick, setViewPick] = useState<number | null>(null) // candidate combo previewed in the load view
+  const [pickedUnit, setPickedUnit] = useState<number | null>(null)
   const [picked3d, setPicked3d] = useState<string | null>(null)
   const [showPerson, setShowPerson] = useState(true)
 
@@ -189,21 +194,42 @@ export default function App() {
   // The order packed on equipment (src/pack.ts). The plan already packed it on the recommended
   // equipment; the picker in "Show load" previews it on another option. The 3D view only loads
   // when "Show load" is open.
-  const viewEquip: EquipId = viewPick ?? (p.tier === 'hand' ? 'ucart' : p.tier)
+  // Units: "the pallet" / "pallet 2" / "the U-boat"; the lots with a box on a unit.
+  const unitName = (units: ComboUnit[], i: number) => {
+    const same = units.filter(u => u.equip === units[i].equip)
+    return same.length > 1 ? `${UNIT_NAME[units[i].equip]} ${same.indexOf(units[i]) + 1}` : `the ${UNIT_NAME[units[i].equip]}`
+  }
+  const lotsOnUnit = (u: ComboUnit) => [...new Set(u.boxes.map(b => p.lotOf[b.id]))]
+  // The pick list grouped by unit ("On the pallet", "On the U-boat"), each sorted by zone.
+  const unitGroups = useMemo(() => {
+    if (!p.units.length) return null
+    const byId = new Map(p.items.map(i => [i.id, i]))
+    const zoneOrder = (a: SizedLot, b: SizedLot) => ZONE_ORDER.indexOf(a.zone) - ZONE_ORDER.indexOf(b.zone)
+    const seen = new Set<string>()
+    const groups = p.units.map((u, i) => {
+      const ids = lotsOnUnit(u).filter(id => !seen.has(id))
+      ids.forEach(id => seen.add(id))
+      return { key: `u${i}`, title: `On ${unitName(p.units, i)}`, items: ids.map(id => byId.get(id)!).filter(Boolean).sort(zoneOrder) }
+    }).filter(g => g.items.length)
+    const rest = p.items.filter(i => !seen.has(i.id))
+    if (rest.length) groups.push({ key: 'rest', title: 'Won’t fit', items: rest.sort(zoneOrder) })
+    return groups
+  }, [p])
+
+  // Combos to preview: the recommendation first, then the other combos the search tried.
+  const options = useMemo(() => p.candidates.slice(0, 6), [p.candidates])
+  const view = viewPick !== null ? options[viewPick] : options[0]
   const load = useMemo(() => {
-    if (!hasLots) return null
-    const spec = EQUIPMENT[viewEquip]
-    const r = viewEquip === p.tier && p.load ? p.load : packLoad(p.boxes, spec)
+    if (!hasLots || !view) return null
     const lotById = Object.fromEntries(lots.map(l => [l.id, l]))
     // With a catalog loaded, sizes below the confidence bar are drawn dashed.
     const lowConf = new Set(Object.keys(catalogs).length ? p.boxes.filter(b => (b.confidence ?? 0) < FUSE.confidentAt).map(b => b.id) : [])
-    // The U-boat must take the whole order in one trip; pallets can be several.
-    const overflow = r.unplaced.length > 0 || (viewEquip === 'ucart' && r.units > 1)
-    const weightLb = Math.round(r.unitWeights.reduce((a, w) => a + w, 0))
     const boxById = new Map(p.boxes.map(b => [b.id, b]))
-    return { spec, r, lot: p.lotOf, lotById, boxById, boxes: p.boxes, capped: p.capped, lowConf, overflow, weightLb, unplaced: p.boxes.filter(b => r.unplaced.includes(b.id)) }
-  }, [viewEquip, p, lots, hasLots, catalogs])
-  const pallets = p.pallets
+    const units = view.units.map(u => ({ equip: EQUIPMENT[u.equip], boxes: u.boxes }))
+    const weightLb = Math.round(view.units.flatMap(u => u.boxes).reduce((a, b) => a + (boxById.get(b.id)?.weightLb ?? 0), 0))
+    const longOver = Math.max(0, ...view.units.flatMap(u => u.boxes.filter(b => b.long && b.overhang > EQUIPMENT[u.equip].longFlag).map(b => b.overhang)))
+    return { view, units, lot: p.lotOf, lotById, boxById, capped: p.capped, lowConf, weightLb, longOver, unplaced: p.boxes.filter(b => view.unplaced.includes(b.id)) }
+  }, [view, p, lots, hasLots, catalogs])
   const pickedBundle = picked3d && load ? load.boxById.get(picked3d)?.bundle : undefined
   const pickedLot = picked3d && load && !pickedBundle ? load.lotById[load.lot[picked3d]] : undefined
   const onResult = !scanning && tab === 'scan' && screen === 'result' && hasLots
@@ -321,7 +347,7 @@ export default function App() {
   const clearPickup = () => {
     setPages([]); setLots([]); setDismissed(new Set()); setLotPage({}); setChecks({})
     setOverrides({}); setPicked(new Set()); setCorrection(null); setRetake(null)
-    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false); setPicked3d(null); setViewPick(null)
+    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false); setPicked3d(null); setViewPick(null); setPickedUnit(null)
     setFixed(new Set()); scanMs.current = undefined
   }
 
@@ -356,7 +382,7 @@ export default function App() {
     setScanning(true)
   }
 
-  const answerSpot = (actual: Tier | null) => {
+  const answerSpot = (actual: Combo | null) => {
     if (spotEntry && actual) {
       const next = log.map(e => (e.ts === spotEntry.ts ? answerEntry(e, actual) : e))
       setLog(next)
@@ -420,15 +446,15 @@ export default function App() {
   const today = log.filter(e => isToday(e.ts)).reverse()
   const metrics = useMemo(() => sourceMetrics(log), [log])
   const decided = log.filter(isDecided)
-  const misses = decided.filter(e => e.actual !== e.predicted).reverse()
+  const misses = decided.filter(e => !comboEqual(e.actual!, e.predicted)).reverse()
   const unconfirmed = log.length - decided.length
   const matchPct = decided.length ? Math.round(((decided.length - misses.length) / decided.length) * 100) : 0
 
   const statusLine = (e: LogEntry) => {
     const s = statusOf(e)
-    return s === 'unconfirmed' ? `Suggested ${TIER_LABEL[e.predicted]} · not confirmed`
+    return s === 'unconfirmed' ? `Suggested ${comboLabel(e.predicted)} · not confirmed`
       : s === 'confirmed' ? 'Matched'
-      : `Suggested ${TIER_LABEL[e.predicted]}`
+      : `Suggested ${comboLabel(e.predicted)}`
   }
 
   // ---------- pieces ----------
@@ -471,7 +497,7 @@ export default function App() {
               <div className="truncate">{lotList(e)}</div>
               <div className="sub">{time(e.ts)} · {statusLine(e)}</div>
             </div>
-            <span className="detail">{e.actual ? TIER_LABEL[e.actual] : `${TIER_LABEL[e.predicted]}?`}</span>
+            <span className="detail">{e.actual ? comboLabel(e.actual) : `${comboLabel(e.predicted)}?`}</span>
           </div>
         ))}
       </div>
@@ -548,9 +574,9 @@ export default function App() {
 
       <div className="hero">
         <div className="hero-label">Bring</div>
-        <div className="hero-tier">{TIER_LABEL[p.tier]}{pallets > 1 ? ` ×${pallets}` : ''}</div>
+        <div className="hero-tier">{comboLabel(p.combo)}</div>
         <div className="hero-reason">{p.reasons[0]}</div>
-        {correction && <div className="hero-reason">You used: {TIER_LABEL[correction]}</div>}
+        {correction && <div className="hero-reason">You used: {comboLabel(correction)}</div>}
       </div>
 
       {p.tier !== 'hand' && (
@@ -561,25 +587,22 @@ export default function App() {
           </button>
           {showLoad && load && (
             <div className="load-body">
-              <div className="segmented" role="radiogroup" aria-label="Preview on">
-                {(['ucart', 'pallet', 'heavy'] as EquipId[]).map(t => (
-                  <button key={t} role="radio" aria-checked={viewEquip === t} className={viewEquip === t ? 'on' : ''}
-                    onClick={() => { setViewPick(t === p.tier ? null : t); setPicked3d(null) }}>
-                    {TIER_SHORT[t]}{t === p.tier ? ' ✓' : ''}
+              <div className="chips" role="radiogroup" aria-label="Preview on">
+                {options.map((o, i) => (
+                  <button key={comboLabel(o.combo)} role="radio" aria-checked={view === o} className={`chip ${view === o ? 'on' : ''} ${o.fits ? '' : 'bad'}`}
+                    onClick={() => { setViewPick(i === 0 ? null : i); setPicked3d(null); setPickedUnit(null) }}>
+                    {comboLabel(o.combo)}{i === 0 ? ' ✓' : ''}
                   </button>
                 ))}
               </div>
-              {load.overflow && (
+              {!load.view.fits && (
                 <p className="load-overflow" role="alert">
-                  Doesn’t fit {viewEquip === 'ucart' ? 'one U-boat' : `the ${TIER_SHORT[viewEquip].toLowerCase()}`}
-                  {load.r.unplaced.length ? `: ${plural(load.r.unplaced.length, 'box')} too big or too heavy` : `: needs ${load.r.units} carts`}
+                  Doesn’t fit {comboLabel(load.view.combo)}: {plural(load.view.unplaced.length, 'box')} left over (red)
                 </p>
               )}
               {(() => {
                 const viewProps = {
-                  equip: load.spec,
-                  units: load.r.units,
-                  boxes: load.r.boxes,
+                  units: load.units,
                   unplaced: load.unplaced,
                   label: (id: string) => {
                     const bundle = load.boxById.get(id)?.bundle
@@ -588,8 +611,10 @@ export default function App() {
                   selected: picked3d,
                   lowConf: load.lowConf,
                   onSelect: setPicked3d,
+                  selectedUnit: pickedUnit,
+                  onSelectUnit: setPickedUnit,
                   person: showPerson,
-                  description: `${TIER_LABEL[viewEquip]}: ${plural(load.r.units, load.spec.pallet ? 'pallet' : 'cart')} with ${plural(load.r.boxes.length, 'box')}${load.unplaced.length ? `, ${load.unplaced.length} won't fit` : ''}`,
+                  description: `${comboLabel(load.view.combo)} with ${plural(p.boxes.length, 'box')}${load.unplaced.length ? `, ${load.unplaced.length} won't fit` : ''}`,
                 }
                 const flat = <LoadIso {...viewProps} />
                 return webgl ? (
@@ -611,12 +636,13 @@ export default function App() {
                         {e.sources.length > 1 ? ` · also: ${e.sources.slice(1).map(x => SOURCE_LABEL[x.kind] ?? x.kind).join(', ')}` : ''}
                         {e.flags.length ? ` · ⚠ ${e.flags.join(', ')}` : ''}</span>
                     })()}</>
-                  : <>{TIER_LABEL[viewEquip]}, deck {load.spec.deck.l}×{load.spec.deck.w} in. {load.r.units > 1 ? `${plural(load.r.units, load.spec.pallet ? 'pallet' : 'cart')}, side by side. ` : ''}
-                    About {load.weightLb} lb.{' '}
-                    {load.unplaced.length ? `${plural(load.unplaced.length, 'box')} won’t fit at all (red).` : `All ${plural(load.r.boxes.length, 'box')} fit.`}</>}
+                  : pickedUnit !== null && load.view.units[pickedUnit]
+                  ? <><b>{cap(unitName(load.view.units, pickedUnit))}</b>: {lotsOnUnit(load.view.units[pickedUnit]).map(id => load.lotById[id]?.lot ?? id).join(', ')}</>
+                  : <>{comboLabel(load.view.combo)}, side by side. About {load.weightLb} lb.{' '}
+                    {load.unplaced.length ? `${plural(load.unplaced.length, 'box')} won’t fit (red).` : `All ${plural(p.boxes.length, 'box')} fit.`} Tap a cart or pallet to see its lots.</>}
               </p>
-              {load.r.note && <p className="load-caption amber">⚠ {load.r.note[0].toUpperCase() + load.r.note.slice(1)}.</p>}
-              {load.capped && <p className="load-caption secondary">Only the first {load.boxes.length} boxes are drawn.</p>}
+              {load.longOver > 0 && <p className="load-caption amber">⚠ Long items overhang {Math.round(load.longOver)} in.</p>}
+              {load.capped && <p className="load-caption secondary">Only the first {p.boxes.length} boxes are drawn.</p>}
               <p className="load-caption secondary split-row">
                 <span>Sizes are estimated from the listings. Drag to rotate; tap a box to see its lot.</span>
                 <button className="link small" onClick={() => setShowPerson(v => !v)}>{showPerson ? 'Hide person' : 'Show person'}</button>
@@ -626,9 +652,9 @@ export default function App() {
         </div>
       )}
 
-      {p.byZone.map(([zone, items]) => (
-        <div key={zone}>
-          <div className="group-header">{ZONE_LABEL[zone]}</div>
+      {(unitGroups ?? p.byZone.map(([zone, items]) => ({ key: zone, title: ZONE_LABEL[zone], items }))).map(({ key, title, items }) => (
+        <div key={key}>
+          <div className="group-header">{title}</div>
           <div className="group">
             {items.map(i => {
               const done = picked.has(i.id)
@@ -645,7 +671,7 @@ export default function App() {
                   </button>
                   <div className="cell-body">
                     <div className="truncate"><b>{i.lot}</b>{i.qty > 1 ? ` ×${i.qty}` : ''} {i.text || <span className="secondary">(no title)</span>}</div>
-                    <div className="sub truncate">{SIZE_LABEL[i.size]} · {i.reason}</div>
+                    <div className="sub truncate">{unitGroups ? `${ZONE_LABEL[i.zone]} · ` : ''}{SIZE_LABEL[i.size]} · {i.reason}</div>
                   </div>
                   {check && (
                     <button className="check-tag" onClick={() => setModal({ kind: 'check', id: i.id })} aria-label={`Check lot ${i.lot}: the scan wasn’t sure`}>
@@ -680,7 +706,7 @@ export default function App() {
 
       <div className="bottom-bar">
         <button className="btn secondary" onClick={() => setModal({ kind: 'wrong' })}>
-          {correction ? `Used ${TIER_LABEL[correction]}` : 'Wrong?'}
+          {correction ? `Used ${comboLabel(correction)}` : 'Wrong?'}
         </button>
         <button className="btn primary" onClick={newPickup}>New Pickup</button>
       </div>
@@ -740,7 +766,7 @@ export default function App() {
             <div className="cell-body">
               <div className="truncate">{lotList(e)}</div>
               <div className="sub">
-                Suggested {TIER_LABEL[e.predicted]} · Used {e.actual ? TIER_LABEL[e.actual] : '?'}
+                Suggested {comboLabel(e.predicted)} · Used {e.actual ? comboLabel(e.actual) : '?'}
                 {e.note ? ` · ${e.note}` : ''}
               </div>
             </div>
@@ -859,20 +885,8 @@ export default function App() {
         )}
 
         {modal.kind === 'wrong' && (
-          <>
-            <h2 className="sheet-title">What did you use?</h2>
-            <div className="group">
-              {TIERS.map(t => (
-                <button key={t} className="cell tappable" role="radio" aria-checked={correction === t}
-                  onClick={() => { setCorrection(t === p.tier ? null : t); setModal(null) }}>
-                  <span className="cell-body">{TIER_LABEL[t]}</span>
-                  {t === p.tier && <span className="detail">Suggested</span>}
-                  <span className="checkmark">{correction === t && <CheckIcon />}</span>
-                </button>
-              ))}
-            </div>
-            <button className="link sheet-rescan" onClick={() => setModal(null)}>Cancel</button>
-          </>
+          <ComboPicker initial={correction ?? p.combo} suggested={p.combo} onCancel={() => setModal(null)}
+            onDone={c => { setCorrection(comboEqual(c, p.combo) ? null : c); setModal(null) }} />
         )}
       </div>
     </div>
@@ -884,7 +898,7 @@ export default function App() {
         <div className="sheet-grabber" />
         {spotStep === 'ask' ? (
           <>
-            <h2 className="sheet-title">Was {TIER_LABEL[spotEntry.predicted]} right?</h2>
+            <h2 className="sheet-title">Was {comboLabel(spotEntry.predicted)} right?</h2>
             <p className="sheet-body secondary">Last pickup: {lotList(spotEntry)}</p>
             <div className="sheet-row">
               <button className="btn secondary" onClick={() => setSpotStep('other')}>No</button>
@@ -893,17 +907,7 @@ export default function App() {
             <button className="link sheet-rescan" onClick={() => answerSpot(null)}>Skip</button>
           </>
         ) : (
-          <>
-            <h2 className="sheet-title">What did you use?</h2>
-            <div className="group">
-              {TIERS.filter(t => t !== spotEntry.predicted).map(t => (
-                <button key={t} className="cell tappable" onClick={() => answerSpot(t)}>
-                  <span className="cell-body">{TIER_LABEL[t]}</span>
-                </button>
-              ))}
-            </div>
-            <button className="link sheet-rescan" onClick={() => setSpotStep('ask')}>Back</button>
-          </>
+          <ComboPicker initial={spotEntry.predicted} suggested={spotEntry.predicted} onCancel={() => setSpotStep('ask')} onDone={c => answerSpot(c)} />
         )}
       </div>
     </div>

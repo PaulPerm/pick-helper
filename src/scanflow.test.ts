@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { lotContext, needsCheck, parseLots, plan, suggestLotCandidates } from './engine'
 import { checkLots, type OcrLine } from './ocrcheck'
-import { answerEntry, exportOverdue, isDecided, makeLogEntry, mergeLog, shouldSpotCheck, sourceMetrics, toCsv, trialStats, migrateTiers, type LogEntry } from './log'
+import { answerEntry, exportOverdue, isDecided, makeLogEntry, mergeLog, shouldSpotCheck, sourceMetrics, toCsv, trialStats, migrateLog, type LogEntry } from './log'
+import { combo, comboLabel, singleCombo } from './combo'
 
 const line = (text: string, firstConf: number): OcrLine => {
   const [first, ...rest] = text.split(' ')
@@ -82,8 +83,12 @@ describe('exception-based feedback', () => {
   })
 
   it('"Wrong?" logs a correction; answering yes confirms', () => {
-    expect(makeLogEntry(p, {}, 'heavy')).toMatchObject({ status: 'corrected', actual: 'heavy' })
-    expect(answerEntry(makeLogEntry(p, {}), p.tier)).toMatchObject({ status: 'confirmed', actual: p.tier })
+    const used = combo({ heavy: 1 })
+    expect(makeLogEntry(p, {}, used)).toMatchObject({ status: 'corrected', actual: used })
+    expect(answerEntry(makeLogEntry(p, {}), p.combo)).toMatchObject({ status: 'confirmed', actual: p.combo })
+    // only the whole combo counts: the right equipment type but one pallet short is a miss
+    const twoPallets = combo({ pallet: 2 })
+    expect(answerEntry({ ...makeLogEntry(p, {}), predicted: combo({ pallet: 1 }) }, twoPallets).status).toBe('corrected')
   })
 
   it('spot-checks about 1 in 10', () => {
@@ -95,7 +100,7 @@ describe('exception-based feedback', () => {
 describe('size source metrics', () => {
   it('reports share, mean confidence and correction rate per source', () => {
     const lot = (src: string, conf: number, corrected: boolean) => ({ lot: '1', size: 'M' as const, guessed: false, corrected, title: '', src, conf })
-    const e = { ts: '', predicted: 'flat' as const, actual: null, points: 0, note: '', lots: [lot('package', 0.95, false), lot('package', 0.95, true), lot('keyword', 0.3, true), lot('keyword', 0.3, false)] }
+    const e = { ts: '', predicted: singleCombo('pallet'), actual: null, points: 0, note: '', lots: [lot('package', 0.95, false), lot('package', 0.95, true), lot('keyword', 0.3, true), lot('keyword', 0.3, false)] }
     const m = sourceMetrics([e])
     expect(m.find(x => x.src === 'package')).toMatchObject({ lots: 2, share: 0.5, correctionRate: 0.5 })
     expect(m.find(x => x.src === 'package')!.meanConf).toBeCloseTo(0.95)
@@ -154,12 +159,12 @@ describe('log storage helpers', () => {
 
 describe('trial stats', () => {
   const lot = (src?: string) => ({ lot: '1', size: 'M' as const, guessed: false, corrected: false, title: '', src })
-  const e = (ts: string, x: Partial<LogEntry>): LogEntry => ({ ts, predicted: 'flat', actual: null, status: 'unconfirmed', points: 0, note: '', lots: [], ...x })
+  const e = (ts: string, x: Partial<LogEntry>): LogEntry => ({ ts, predicted: combo({ pallet: 1, ucart: 1 }), actual: null, status: 'unconfirmed', points: 0, note: '', lots: [], ...x })
 
   it('summarises pickups, accuracy, re-trips, scan time, fixes and size sources', () => {
     const s = trialStats([
-      e('2026-12-03', { actual: 'flat', status: 'confirmed', scanMs: 9000, fixes: 1, retrip: false, lots: [lot('package'), lot('keyword')] }),
-      e('2026-12-01', { actual: 'pallet', status: 'corrected', scanMs: 3000, fixes: 0, retrip: true, lots: [lot()] }),
+      e('2026-12-03', { actual: combo({ pallet: 1, ucart: 1 }), status: 'confirmed', scanMs: 9000, fixes: 1, retrip: false, lots: [lot('package'), lot('keyword')] }),
+      e('2026-12-01', { actual: combo({ pallet: 1 }), status: 'corrected', scanMs: 3000, fixes: 0, retrip: true, lots: [lot()] }),
       e('2026-12-02', { scanMs: 5000, fixes: 2, lots: [lot('title'), lot('vision')] }),
       e('2026-12-04', { fixes: 3 }), // typed: no scan time
     ])
@@ -174,32 +179,35 @@ describe('trial stats', () => {
   })
 })
 
-describe('flat cart log migration', () => {
+describe('log migration: single tiers (and flat carts) -> combos', () => {
   const old = (predicted: string, actual: string | null, status: string) =>
     ({ ts: '2026-12-01', predicted, actual, status, points: 12, note: '', lots: [] }) as unknown as LogEntry
 
-  it('moves old "flat" entries to pallet and keeps the original values', () => {
-    const { entries, changed } = migrateTiers([
+  it('turns old single values into one-unit combos; flat becomes a pallet; originals kept', () => {
+    const { entries, changed } = migrateLog([
       old('flat', 'flat', 'confirmed'),
       old('flat', 'pallet', 'corrected'),
       old('ucart', 'flat', 'corrected'),
       old('flat', null, 'unconfirmed'),
+      old('heavy', 'hand', 'corrected'),
     ])
     expect(changed).toBe(true)
-    expect(entries.map(e => [e.predicted, e.actual, e.status])).toEqual([
-      ['pallet', 'pallet', 'confirmed'],
-      ['pallet', 'pallet', 'confirmed'], // flat suggested, pallet used: the same equipment now
-      ['ucart', 'pallet', 'corrected'],
-      ['pallet', null, 'unconfirmed'],
+    expect(entries.map(e => [comboLabel(e.predicted), e.actual && comboLabel(e.actual), e.status])).toEqual([
+      ['Pallet', 'Pallet', 'confirmed'],
+      ['Pallet', 'Pallet', 'confirmed'], // flat suggested, pallet used: the same equipment now
+      ['U-boat', 'Pallet', 'corrected'],
+      ['Pallet', null, 'unconfirmed'],
+      ['Electric jack', 'By hand', 'corrected'],
     ])
     expect(entries[0].migratedFrom).toEqual({ predicted: 'flat', actual: 'flat' })
     expect(entries[2].note).toBe('was: suggested ucart, used flat')
     expect(entries[3].note).toBe('was: suggested flat')
+    expect(entries[4].note).toBe('') // only flat ones get a note
   })
 
-  it('leaves current entries alone', () => {
-    const e = old('ucart', 'ucart', 'confirmed')
-    const r = migrateTiers([e])
+  it('leaves combo entries alone', () => {
+    const e = { ...old('ucart', 'ucart', 'confirmed'), predicted: combo({ ucart: 2 }), actual: combo({ ucart: 2 }) }
+    const r = migrateLog([e])
     expect(r.changed).toBe(false)
     expect(r.entries[0]).toBe(e)
   })

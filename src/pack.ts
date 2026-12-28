@@ -27,6 +27,7 @@ export interface LoadPack {
   boxes: PackedBox[]
   unplaced: string[]         // too big (or too heavy) for even an empty deck
   unitWeights: number[]      // load per unit, lb (boxes without a weight count as 0)
+  overflow: string[]         // boxes left over because maxUnits units were full
   maxLongOverhang: number    // largest overhang among long items
   note: string               // e.g. "long items overhang 9 in"
 }
@@ -48,15 +49,16 @@ export function isLong(b: Box, deck: DeckSpec = PALLET): boolean {
 
 // Packs twice, biggest footprint first and long items first (long items need whole rows, which
 // matters on a narrow U-boat), and keeps the result with fewer units, then fewer left over.
-export function packLoad(boxes: Box[], deck: DeckSpec = PALLET): LoadPack {
-  const a = packOrdered(boxes, deck, false)
+// maxUnits caps how many carts/pallets may be used; boxes that don't fit go to `overflow`.
+export function packLoad(boxes: Box[], deck: DeckSpec = PALLET, maxUnits = Infinity): LoadPack {
+  const a = packOrdered(boxes, deck, false, maxUnits)
   if (!boxes.some(b => isLong(b, deck))) return a
-  const b = packOrdered(boxes, deck, true)
-  const score = (r: LoadPack) => r.unplaced.length * 1000 + r.units
+  const b = packOrdered(boxes, deck, true, maxUnits)
+  const score = (r: LoadPack) => (r.unplaced.length + r.overflow.length) * 1000 + r.units
   return score(b) < score(a) ? b : a
 }
 
-function packOrdered(boxes: Box[], deck: DeckSpec, longFirst: boolean): LoadPack {
+function packOrdered(boxes: Box[], deck: DeckSpec, longFirst: boolean, maxUnits: number): LoadPack {
   const o = deck.overhang, L = deck.deck.l, W = deck.deck.w
   const X0 = 0 - o.x0, X1 = L + o.x1, Y0 = 0 - o.y0, Y1 = W + o.y1 // 0 - x: never -0
   const lb = (b: Box) => b.weightLb ?? 0
@@ -76,6 +78,7 @@ function packOrdered(boxes: Box[], deck: DeckSpec, longFirst: boolean): LoadPack
     let z = 0
     const under = lower.filter(p => overlap(x, x + l, p.x, p.x + p.l) > 0 && overlap(y, y + w, p.y, p.y + p.w) > 0)
     for (const p of under) z = Math.max(z, p.z + p.h)
+    if (under.some(p => noTop.has(p.id))) return null // nothing goes on a heavy skid
     if (z === 0) return long || overlap(x, x + l, 0, L) * overlap(y, y + w, 0, W) >= deck.support * l * w ? 0 : null
     let area = 0
     for (const p of under) if (p.z + p.h >= z - 0.5) area += overlap(x, x + l, p.x, p.x + p.l) * overlap(y, y + w, p.y, p.y + p.w)
@@ -153,7 +156,8 @@ function packOrdered(boxes: Box[], deck: DeckSpec, longFirst: boolean): LoadPack
 
   // Fill a layer with every remaining box that fits (biggest first), then stack the next
   // layer on top; when nothing more fits on this pallet, start the next one.
-  while (remaining.length) {
+  const noTop = new Set(boxes.filter(b => b.noTop).map(b => b.id))
+  while (remaining.length && units.length < maxUnits) {
     const u = units.length
     units.push({ layers: [] })
     let weight = 0
@@ -185,6 +189,7 @@ function packOrdered(boxes: Box[], deck: DeckSpec, longFirst: boolean): LoadPack
   const maxLongOverhang = longOver.length ? Math.max(...longOver.map(p => p.overhang)) : 0
   return {
     units: units.length,
+    overflow: remaining.map(b => b.id),
     boxes: placed,
     unplaced,
     unitWeights,

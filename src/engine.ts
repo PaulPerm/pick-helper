@@ -6,7 +6,8 @@
 // uses the other's exports while loading, only inside functions.
 import { EQUIPMENT, type EquipId } from './equipment.js'
 import { boxesFor, FIT, type Box } from './fit.js'
-import { packLoad, type LoadPack } from './pack.js'
+import { type LoadPack } from './pack.js'
+import { comboUnits, HAND, primaryOf, searchCombos, type BoxRoles, type Combo, type ComboPack, type ComboSearch, type ComboUnit } from './combo.js'
 
 export type Size = 'S' | 'M' | 'L' | 'XL'
 // hand = by hand, ucart = U-boat cart, pallet = pallet + manual jack, heavy = electric jack.
@@ -62,7 +63,10 @@ export interface Plan {
   capped: boolean        // the order has more units than boxes
   weightLb: number       // estimated total
   confidentSizes: boolean // every lot sized from a confident catalog listing: the packer decides alone
-  load: LoadPack | null  // the order packed on the chosen equipment
+  load: LoadPack | null  // all units together (box.unit = index into `units`)
+  combo: Combo           // what to bring, e.g. 1 pallet + 1 U-boat
+  units: ComboUnit[]     // each cart / pallet with the boxes on it
+  candidates: ComboPack[] // other combos tried, best first (for the equipment picker)
 }
 
 // ---------- tunables ----------
@@ -439,42 +443,59 @@ export function plan(lots: Lot[], overrides: Record<string, Size> = {}, catalog:
 
   const skids = items.filter(isSkid)
   const heavySkids = skids.filter(i => lotLb(i.id) >= RULES.heavy.skidLb || RULES.heavy.words.test(i.text))
-  const ucart = items.length ? packLoad(boxes, EQUIPMENT.ucart) : null
-  const fitsUcart = !!ucart && ucart.units <= 1 && !ucart.unplaced.length && !capped
+  const heavyIds = new Set(heavySkids.map(i => i.id))
+  const skidIds = new Set(items.filter(i => isSkid(i) || i.size === 'XL').map(i => i.id))
+  for (const b of boxes) if (heavyIds.has(lotOf[b.id])) b.noTop = true // nothing goes on a heavy skid
+  const roles: BoxRoles = {
+    heavySkid: new Set(boxes.filter(b => heavyIds.has(lotOf[b.id])).map(b => b.id)),
+    skid: new Set(boxes.filter(b => skidIds.has(lotOf[b.id])).map(b => b.id)),
+    // A heavy order overall: its pallets go on the electric jack.
+    palletClass: !heavySkids.length && weightLb >= RULES.heavy.totalLb ? 'heavy' : 'pallet',
+  }
+  const guessedTooBig = guessedPts > RULES.ucartMaxPoints || guessedLarge.length > RULES.ucartMaxLarge
 
   const reasons: string[] = []
-  let tier: Tier
-  if (!items.length) tier = 'hand'
-  else if (heavySkids.length || weightLb >= RULES.heavy.totalLb) {
-    tier = 'heavy'
-    reasons.push(heavySkids.length ? `heavy skid: ${list(heavySkids)}` : `about ${weightLb} lb`)
-  } else if (items.every(i => i.size === 'S') && points <= RULES.handMaxPoints) {
-    tier = 'hand'; reasons.push('few small items')
-  } else if (xl > 0 || skids.length) {
-    tier = 'pallet'
-    reasons.push(`skid-size: ${list(items.filter(i => i.size === 'XL' || isSkid(i)))}`)
-  } else if (!fitsUcart) {
-    tier = 'pallet'
-    const out = ucart?.unplaced.map(id => byId.get(lotOf[id])!).filter(Boolean) ?? []
-    reasons.push(out.length ? `won’t fit a U-boat: ${list([...new Set(out)])}` : `needs ${ucart?.units ?? 2} U-boats`)
-  } else if (guessedPts > RULES.ucartMaxPoints || guessedLarge.length > RULES.ucartMaxLarge) {
-    tier = 'pallet'
-    reasons.push(guessedLarge.length > RULES.ucartMaxLarge ? `large: ${list(guessedLarge)}` : `load ${guessedPts} pts > ${RULES.ucartMaxPoints}`)
-  } else {
-    tier = 'ucart'; reasons.push(`fits one U-boat (${points} pts)`)
+  let search: ComboSearch | null = null
+  let mix: Combo = HAND
+  if (!items.length) { /* nothing to carry */ }
+  else if (!skidIds.size && items.every(i => i.size === 'S') && points <= RULES.handMaxPoints) reasons.push('few small items')
+  else {
+    search = searchCombos(boxes, roles, { allowUcartOnly: !guessedTooBig })
+    mix = search.best.combo
+    if (heavySkids.length) reasons.push(`heavy skid: ${list(heavySkids)}`)
+    else if (roles.palletClass === 'heavy') reasons.push(`about ${weightLb} lb`)
+    const plainSkids = items.filter(i => skidIds.has(i.id) && !heavyIds.has(i.id))
+    if (plainSkids.length) reasons.push(`skid-size: ${list(plainSkids)}`)
+    const units = comboUnits(mix)
+    if (mix.ucart && units === mix.ucart) reasons.push(`fits ${mix.ucart === 1 ? 'one U-boat' : `${mix.ucart} U-boats`} (${points} pts)`)
+    else if (mix.ucart) reasons.push('small items on the U-boat')
+    else if (!plainSkids.length && !heavySkids.length && roles.palletClass === 'pallet') {
+      reasons.push(guessedTooBig
+        ? (guessedLarge.length > RULES.ucartMaxLarge ? `large: ${list(guessedLarge)}` : `load ${guessedPts} pts > ${RULES.ucartMaxPoints}`)
+        : 'too much for U-boats')
+    }
+    if (!search.best.fits) reasons.unshift(`${search.best.unplaced.length} box(es) won’t fit any equipment`)
   }
-
-  const load = tier === 'hand' ? null : tier === 'ucart' ? ucart : packLoad(boxes, EQUIPMENT[tier])
-  const pallets = tier === 'pallet' || tier === 'heavy'
-    ? (load && !capped ? Math.max(1, load.units) : Math.max(1, Math.ceil(points / RULES.pointsPerPallet)))
-    : 0
+  const tier: Tier = primaryOf(mix)
+  const best = search?.best ?? null
+  const load: LoadPack | null = best && {
+    units: best.units.length,
+    boxes: best.units.flatMap(u => u.boxes),
+    unplaced: best.unplaced,
+    overflow: [],
+    unitWeights: best.units.map(u => u.boxes.reduce((a, b) => a + (boxes.find(x => x.id === b.id)?.weightLb ?? 0), 0)),
+    maxLongOverhang: Math.max(0, ...best.units.flatMap(u => u.boxes.filter(b => b.long && b.overhang > EQUIPMENT[u.equip].longFlag).map(b => b.overhang))),
+    note: '',
+  }
+  if (load?.maxLongOverhang) load.note = `long items overhang ${Math.round(load.maxLongOverhang)} in`
+  const pallets = capped && (mix.pallet || mix.heavy) ? Math.max(1, Math.ceil(points / RULES.pointsPerPallet)) : mix.pallet + mix.heavy
   if (items.some(i => !i.confident)) reasons.push('some items guessed — check "?" lots')
 
   const byZone = ZONE_ORDER
     .map(z => [z, items.filter(i => i.zone === z)] as [Zone, SizedLot[]])
     .filter(([, list]) => list.length)
 
-  return { tier, points, pallets, items, reasons, byZone, boxes, lotOf, capped, weightLb, confidentSizes, load }
+  return { tier, combo: mix, units: best?.units ?? [], candidates: search?.candidates ?? [], points, pallets, items, reasons, byZone, boxes, lotOf, capped, weightLb, confidentSizes, load }
 }
 
 // A skid lot: s / os / c suffix, or "skid" in the title.

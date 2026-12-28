@@ -4,8 +4,7 @@
 import { useMemo } from 'react'
 import { JACK_PARTS, UCART_PARTS, type Equipment } from './equipment'
 import type { Box } from './fit'
-import { layoutScene, PERSON_IN, type Placed } from './loadLayout'
-import type { PackedBox } from './pack'
+import { layoutScene, PERSON_IN, type Placed, type ViewUnit } from './loadLayout'
 
 const C = Math.cos(Math.PI / 6), SN = 0.5
 // Viewed from the +x / +y corner: x and y run down-right and down-left, z up.
@@ -97,34 +96,40 @@ function IsoPerson({ x, y }: { x: number; y: number }) {
 }
 
 export interface LoadIsoProps {
-  equip: Equipment
-  units: number
-  boxes: PackedBox[]
+  units: ViewUnit[]
   unplaced: Box[]
   label: (boxId: string) => string
   selected?: string | null
   lowConf?: Set<string>
   onSelect?: (boxId: string | null) => void
+  selectedUnit?: number | null
+  onSelectUnit?: (unit: number | null) => void
   person?: boolean
   height?: number
   description: string
 }
 
 export default function LoadIso(props: LoadIsoProps) {
-  const { equip, units, boxes, unplaced, label, selected, lowConf, onSelect, person = true, height = 280, description } = props
-  const scene = useMemo(() => layoutScene(equip, units, boxes, unplaced, person), [equip, units, boxes, unplaced, person])
+  const { units, unplaced, label, selected, lowConf, onSelect, selectedUnit, onSelectUnit, person = true, height = 280, description } = props
+  const scene = useMemo(() => layoutScene(units, unplaced, person), [units, unplaced, person])
 
   // Painter's order: farther (smaller x + y) and lower first.
   const draw = useMemo(() => {
     type Item = { key: string; depth: number; el: JSX.Element }
     const items: Item[] = []
     const depth = (b: { x: number; y: number; z: number; l: number; w: number; h: number }) => (b.x + b.l / 2) + (b.y + b.w / 2) + (b.z + b.h / 2) * 0.01
-    for (let u = 0; u < Math.max(1, units); u++) {
-      items.push({ key: `eq${u}`, depth: -1e6 + u * scene.pitch, el: <Equip key={`eq${u}`} equip={equip} oy={u * scene.pitch} /> })
-    }
+    scene.units.forEach((u, i) => items.push({
+      key: `eq${i}`, depth: -1e6 + u.y,
+      el: (
+        <g key={`eq${i}`} onClick={() => { onSelect?.(null); onSelectUnit?.(selectedUnit === i ? null : i) }} style={{ cursor: 'pointer' }}>
+          {selectedUnit === i && <polygon points={pts([P(-1, u.y - 1, 0), P(u.equip.deck.l + 1, u.y - 1, 0), P(u.equip.deck.l + 1, u.y + u.equip.deck.w + 1, 0), P(-1, u.y + u.equip.deck.w + 1, 0)])} fill="#0A84FF" opacity={0.35} />}
+          <Equip equip={u.equip} oy={u.y} />
+        </g>
+      ),
+    }))
     const box = (b: Placed, s: Shade, bad = false) => ({
       key: b.id, depth: depth(b) + (bad ? 1e5 : 0),
-      el: <IsoBox key={b.id} b={b} s={selected === b.id ? PICKED : s} onClick={() => onSelect?.(selected === b.id ? null : b.id)} />,
+      el: <IsoBox key={b.id} b={b} s={selected === b.id ? PICKED : s} onClick={() => { onSelectUnit?.(null); onSelect?.(selected === b.id ? null : b.id) }} />,
     })
     for (const b of scene.boxes) items.push(box(b, lowConf?.has(b.id) ? { ...CARD, dash: true } : CARD))
     for (const b of scene.outside) items.push(box(b, BAD, true))
@@ -132,7 +137,7 @@ export default function LoadIso(props: LoadIsoProps) {
       items.push({ key: 'person', depth: -1e6 - 1, el: <IsoPerson key="person" x={scene.person.x} y={scene.person.y} /> })
     }
     return items.sort((a, b) => a.depth - b.depth)
-  }, [scene, equip, units, selected, lowConf, onSelect, person])
+  }, [scene, selected, lowConf, onSelect, selectedUnit, onSelectUnit, person])
 
   const { minX, maxX, minY, maxY, maxZ } = scene.bounds
   const corners = [P(minX, minY, 0), P(maxX, minY, 0), P(minX, maxY, 0), P(maxX, maxY, 0), P(minX, minY, maxZ), P(maxX, minY, maxZ), P(minX, maxY, maxZ), P(maxX, maxY, maxZ)]
@@ -153,7 +158,7 @@ export default function LoadIso(props: LoadIsoProps) {
 
   return (
     <svg className="load-iso" style={{ height }} viewBox={vb.join(' ')} role="img" aria-label={description}
-      onClick={e => { if (e.target === e.currentTarget) onSelect?.(null) }}>
+      onClick={e => { if (e.target === e.currentTarget) { onSelect?.(null); onSelectUnit?.(null) } }}>
       {draw.map(d => d.el)}
       {labels}
     </svg>
