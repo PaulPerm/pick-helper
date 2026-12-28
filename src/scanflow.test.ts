@@ -102,3 +102,21 @@ describe('size source metrics', () => {
     expect(m.find(x => x.src === 'keyword')!.meanConf).toBeCloseTo(0.3)
   })
 })
+
+describe('field-trial timing', () => {
+  const p = plan(parseLots('22r Chrome Shelving\n1338 9 ft Tree'))
+
+  it('logs scan time and fixes per pickup, and exports them', () => {
+    const e = makeLogEntry(p, {}, null, '', { scanMs: 4321.6, fixes: 2 })
+    expect(e).toMatchObject({ scanMs: 4322, fixes: 2 })
+    const [head, row] = toCsv([e]).split('\n').map(r => r.split(','))
+    expect(row[head.indexOf('scan_ms')]).toBe('4322')
+    expect(row[head.indexOf('fixes')]).toBe('2')
+  })
+
+  it('leaves scan time out when lots were typed', () => {
+    const e = makeLogEntry(p, {}, null, '', { fixes: 0 })
+    expect('scanMs' in e).toBe(false)
+    expect(e.fixes).toBe(0)
+  })
+})

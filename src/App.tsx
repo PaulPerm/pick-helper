@@ -133,6 +133,17 @@ export default function App() {
   const noteTimer = useRef<ReturnType<typeof setTimeout>>()
   const lastSnap = useRef<ReturnType<typeof snapToCatalog> | null>(null)
 
+  // Field-trial timing: when the camera opened for this pickup, how long until the first result,
+  // and which lots the picker had to fix (edit, confirm a Check, add, delete, resize).
+  const scanStart = useRef<number | null>(null)
+  const scanMs = useRef<number | undefined>(undefined)
+  const [fixed, setFixed] = useState<Set<string>>(new Set())
+  const markFixed = (id: string, renamedTo?: string) => setFixed(prev => {
+    const next = new Set(prev)
+    if (renamedTo && renamedTo !== id) { next.delete(id); next.add(renamedTo) } else next.add(id)
+    return next
+  })
+
   const [showLoad, setShowLoad] = useState(false)
   const [picked3d, setPicked3d] = useState<string | null>(null)
   const [showPerson, setShowPerson] = useState(true)
@@ -176,6 +187,16 @@ export default function App() {
 
   const go = (s: Screen) => { setScreen(s); window.scrollTo(0, 0) }
 
+  // The scan clock runs from the camera opening (or reopening after the phone was locked or
+  // the app hidden, which turns the camera off) to the first result screen of the pickup.
+  useEffect(() => {
+    if (hasLots) return
+    scanStart.current = scanning && !document.hidden ? performance.now() : null
+    const onVis = () => { if (scanning) scanStart.current = document.hidden ? null : performance.now() }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [scanning, hasLots])
+
   const showNote = (text: string) => {
     setNote(text)
     clearTimeout(noteTimer.current)
@@ -213,6 +234,7 @@ export default function App() {
     if (scanning) {
       if (!c.lots.length) { setScanMsg('No lots found. Move closer, add light, hold the sheet flat.'); return }
       const added = addPage(c.text, c.lines, retake ?? undefined)
+      if (scanMs.current === undefined && scanStart.current !== null && added) scanMs.current = performance.now() - scanStart.current
       setRetake(null); setScanMsg('')
       setScanning(false); setTab('scan'); go('result')
       showNote((added ? `+${plural(added, 'lot')}` : 'No new lots on that page') + snapNote())
@@ -232,6 +254,7 @@ export default function App() {
     const l = draftToLot(d)
     if (lots.some(x => x.id === l.id)) return `Lot ${l.lot} is already on the list.`
     setLots(prev => [...prev, l])
+    if (pages.some(Boolean)) markFixed(l.id) // added to a scanned list = the scan missed it
     return null
   }
 
@@ -242,6 +265,7 @@ export default function App() {
     if (l.id !== id && lots.some(x => x.id === l.id)) return `Lot ${l.lot} is already on the list.`
     setLots(prev => prev.map(x => (x.id === id ? l : x)))
     setChecks(c => { const { [id]: _, ...rest } = c; return rest })
+    markFixed(id, l.id)
     if (l.id !== id) {
       setDismissed(prev => new Set(prev).add(id))
       setLotPage(m => ({ ...m, [l.id]: m[id] }))
@@ -250,6 +274,7 @@ export default function App() {
   }
 
   const deleteLot = (id: string) => {
+    markFixed(id)
     setLots(prev => prev.filter(x => x.id !== id))
     setDismissed(prev => new Set(prev).add(id))
     setChecks(c => { const { [id]: _, ...rest } = c; return rest })
@@ -271,11 +296,13 @@ export default function App() {
     setPages([]); setLots([]); setDismissed(new Set()); setLotPage({}); setChecks({})
     setOverrides({}); setPicked(new Set()); setCorrection(null); setRetake(null)
     setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false); setPicked3d(null)
+    setFixed(new Set()); scanMs.current = undefined
   }
 
   const cycleSize = (id: string, current: Size) => {
     const next = SIZES[(SIZES.indexOf(current) + 1) % SIZES.length]
     setOverrides(o => ({ ...o, [id]: next }))
+    markFixed(id)
   }
 
   const togglePicked = (id: string) => setPicked(prev => {
@@ -290,7 +317,7 @@ export default function App() {
   // Log the current pickup (unconfirmed unless "Wrong?" was used) and go back to the scanner.
   const newPickup = () => {
     if (hasLots) {
-      const e = makeLogEntry(p, overrides, correction)
+      const e = makeLogEntry(p, overrides, correction, '', { scanMs: scanMs.current, fixes: fixed.size })
       const next = [...log, e]
       setLog(next); saveLog(next)
       if (!correction && shouldSpotCheck()) { setSpot(e.ts); saveSpotCheck(e.ts); setSpotStep('ask') }

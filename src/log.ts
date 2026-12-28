@@ -12,6 +12,8 @@ export interface LogEntry {
   status?: LogStatus    // missing on entries from before statuses existed = confirmed
   points: number
   note: string
+  scanMs?: number       // camera open -> first result screen; missing when lots were typed/pasted
+  fixes?: number        // lots the picker had to edit, confirm, add, delete or resize
   lots: {
     lot: string; auction?: string; qty?: number; size: Size; guessed: boolean; corrected: boolean; title: string
     est?: Size      // size the app estimated (differs from size when the picker corrected it)
@@ -35,7 +37,9 @@ export function saveLog(entries: LogEntry[]) {
 }
 
 // Log a finished pickup. Without a correction it is "unconfirmed", never assumed correct.
-export function makeLogEntry(p: Plan, overrides: Record<string, Size>, correction: Tier | null = null, note = ''): LogEntry {
+export interface PickupTiming { scanMs?: number; fixes?: number }
+
+export function makeLogEntry(p: Plan, overrides: Record<string, Size>, correction: Tier | null = null, note = '', timing: PickupTiming = {}): LogEntry {
   const base: LogEntry = {
     ts: new Date().toISOString(),
     predicted: p.tier,
@@ -43,6 +47,8 @@ export function makeLogEntry(p: Plan, overrides: Record<string, Size>, correctio
     status: 'unconfirmed',
     points: p.points,
     note: note.trim(),
+    ...(timing.scanMs !== undefined ? { scanMs: Math.round(timing.scanMs) } : {}),
+    ...(timing.fixes !== undefined ? { fixes: timing.fixes } : {}),
     lots: p.items.map(i => ({
       lot: i.lot,
       auction: i.auction,
@@ -87,12 +93,13 @@ const esc = (v: string | number | boolean) => {
 // One row per lot so it lines up with data/ground_truth.csv.
 // `match` is blank for unconfirmed pickups: they are neither right nor wrong.
 export function toCsv(entries: LogEntry[]): string {
-  const head = ['order_ts', 'status', 'predicted', 'actual', 'match', 'points', 'auction', 'lot', 'qty', 'size', 'est_size', 'size_source', 'size_conf', 'guessed', 'corrected', 'title', 'note']
+  const head = ['order_ts', 'status', 'predicted', 'actual', 'match', 'points', 'auction', 'lot', 'qty', 'size', 'est_size', 'size_source', 'size_conf', 'guessed', 'corrected', 'title', 'note', 'scan_ms', 'fixes']
   const rows = entries.flatMap(e => {
     const decided = isDecided(e)
     return e.lots.map(l => [
       e.ts, statusOf(e), e.predicted, e.actual ?? '', decided ? e.predicted === e.actual : '', e.points,
       l.auction ?? '', l.lot, l.qty ?? 1, l.size, l.est ?? l.size, l.src ?? '', l.conf ?? '', l.guessed, l.corrected, l.title, e.note,
+      e.scanMs ?? '', e.fixes ?? '',
     ])
   })
   return [head, ...rows].map(r => r.map(esc).join(',')).join('\n')
