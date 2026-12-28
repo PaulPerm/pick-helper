@@ -67,13 +67,15 @@ exclusions), bumped up by dimensions in the title (`dimsInches`), else a default
 3. All S and total ≤ 2 pts → By hand
 4. Any XL or skid lot → **Pallet + jack**
 5. The order doesn't pack on ONE U-boat (packer: deck, stack height, 1200 lb) → Pallet + jack
-6. Sizes are keyword guesses (not all confident catalog sizes) and total > 11 pts or any L →
-   Pallet + jack (with confident catalog sizes the packer decides alone)
+6. Counting only lots whose box is a keyword size-class guess: > 11 pts or any L → Pallet + jack
+   (lots with title/listing dims, a specific box rule, a confident catalog size or a size set by
+   the picker are left to the packer)
 7. Otherwise → **U-boat cart**
 
 Weights: catalog weight, else a weight in the title, else a guess per size (`RULES.weightLb`); a
 skid of heavy material with no weight counts as 1500 lb. Equipment sizes and limits (U-boat deck
-48×18 at 8 in, handle at one end, 4 in side overhang, 48 in stack, 1200 lb; pallet 48×40 on a
+48×18 at 8 in, handle at one end, 6 in side overhang, 12 in past the open end, long items up to
+24 in (flagged past 12), 48 in stack, 1200 lb; pallet 48×40 on a
 manual jack, 60 in, 2500 lb; electric jack 4500 lb) are in `src/equipment.ts`, all marked
 `TODO MEASURE`. The plan packs the order on the chosen equipment (`plan().load`); the pallet
 count comes from the packer.
@@ -100,8 +102,15 @@ camera ─► scan ─► parse ─► catalog snap ─► size ─► pack ─�
    IndexedDB on the phone (`src/catalog.ts`), downloaded once per auction, so it works offline.
 4. **Size**: `sizeLot` + `plan` (above), with catalog sizes from `enrichedFor`.
 5. **Pack**: `src/pack.ts` `packLoad` packs the chosen equipment's deck in layers (per-side
-   overhang, max stack, weight limit, 70% support; on pallets long items are centered and flagged
-   if they overhang > 6 in; nothing overhangs a U-boat's handle end). Box sizes come from
+   overhang, max stack, weight limit, 70% of a box's base supported by the boxes below or by the
+   deck itself). Boxes try all 6 orientations, flattest first; standing one on its side or end is
+   allowed if its height ≤ 1.5 × its smallest footprint side, or against the U-boat handle.
+   Upright items (fridge, washer, water heater, paint, "this side up") are never tipped and may
+   pass the stack limit on the deck. Long items lie lengthwise: centered on a pallet, against the
+   handle on a U-boat (overhanging the open end only).
+   Box guesses in `estimateBox`: long-handled tools (shovel, rake, broom…) are thin (length × head
+   × 3–4 in) and count as S (1 point); identical tools from consecutive pp lots stack into one
+   bundle ("5x Husky shovel"); stair treads 48×12×3 each; high bays 24×16×8. Box sizes come from
    `src/fit.ts` `boxesFor` (catalog dims when confident, else estimated from the title).
    `src/Load3D.tsx` renders it on the equipment (lazy three.js; low-confidence boxes dashed);
    `src/LoadIso.tsx` draws the same scene as a 2D isometric SVG while three.js loads or when the

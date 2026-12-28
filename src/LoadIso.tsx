@@ -4,7 +4,7 @@
 import { useMemo } from 'react'
 import { JACK_PARTS, UCART_PARTS, type Equipment } from './equipment'
 import type { Box } from './fit'
-import { layoutScene, PERSON_IN, PERSON_R, type Placed } from './loadLayout'
+import { layoutScene, PERSON_IN, type Placed } from './loadLayout'
 import type { PackedBox } from './pack'
 
 const C = Math.cos(Math.PI / 6), SN = 0.5
@@ -76,6 +76,26 @@ function Equip({ equip, oy }: { equip: Equipment; oy: number }) {
   )
 }
 
+// The same 5'9" grey mannequin as the 3D view, from simple blocks: legs, torso, arms, head.
+function IsoPerson({ x, y }: { x: number; y: number }) {
+  const k = PERSON_IN / 69
+  const LEG: Shade = { top: '#AEAEB4', side1: '#9D9DA4', side2: '#8C8C93', stroke: '#7C7C82', width: 0.4 }
+  const part = (dx: number, z: number, l: number, w: number, h: number, s: Shade = { ...PERSON, width: 0.4 }) =>
+    <IsoBox b={{ x: x + dx * k - (l * k) / 2, y: y - (w * k) / 2, z: z * k, l: l * k, w: w * k, h: h * k }} s={s} />
+  const [hx, hy] = P(x, y, 64.6 * k)
+  return (
+    <g>
+      {part(-3.9, 0, 5.4, 6, 35, LEG)}
+      {part(-10.3, 30, 4, 4, 26.5)}
+      {part(3.9, 0, 5.4, 6, 35, LEG)}
+      {part(0, 35, 15, 8.5, 22)}
+      {part(10.3, 30, 4, 4, 26.5)}
+      {part(0, 57, 4.4, 4.4, 4)}
+      <ellipse cx={hx} cy={hy} rx={3.9 * k * C * 1.25} ry={4.6 * k} fill={PERSON.top} stroke={PERSON.stroke} strokeWidth={0.4} />
+    </g>
+  )
+}
+
 export interface LoadIsoProps {
   equip: Equipment
   units: number
@@ -109,24 +129,27 @@ export default function LoadIso(props: LoadIsoProps) {
     for (const b of scene.boxes) items.push(box(b, lowConf?.has(b.id) ? { ...CARD, dash: true } : CARD))
     for (const b of scene.outside) items.push(box(b, BAD, true))
     if (person) {
-      const p = { x: scene.person.x - PERSON_R, y: scene.person.y - PERSON_R, z: 0, l: PERSON_R * 2, w: PERSON_R * 2, h: PERSON_IN }
-      items.push({ key: 'person', depth: -1e6 - 1, el: <IsoBox key="person" b={p} s={PERSON} /> })
+      items.push({ key: 'person', depth: -1e6 - 1, el: <IsoPerson key="person" x={scene.person.x} y={scene.person.y} /> })
     }
     return items.sort((a, b) => a.depth - b.depth)
   }, [scene, equip, units, selected, lowConf, onSelect, person])
-
-  // Labels on boxes with nothing on top (and the selected one).
-  const labels = [...scene.boxes.filter(b => !scene.covered.has(b.id) || b.id === selected), ...scene.outside].map(b => {
-    const [x, y] = P(b.x + b.l / 2, b.y + b.w / 2, b.z + b.h)
-    return <text key={b.id} x={x} y={y} className={`iso-label ${scene.outside.includes(b) ? 'bad' : ''}`} textAnchor="middle" dominantBaseline="middle"
-      onClick={() => onSelect?.(selected === b.id ? null : b.id)}>{label(b.id)}</text>
-  })
 
   const { minX, maxX, minY, maxY, maxZ } = scene.bounds
   const corners = [P(minX, minY, 0), P(maxX, minY, 0), P(minX, maxY, 0), P(maxX, maxY, 0), P(minX, minY, maxZ), P(maxX, minY, maxZ), P(minX, maxY, maxZ), P(maxX, maxY, maxZ)]
   const xs = corners.map(c => c[0]), ys = corners.map(c => c[1])
   const pad = 8
   const vb = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...ys) - Math.min(...ys) + 2 * pad]
+
+  // About 12 px on screen whatever the scene size. The SVG fits the panel (~330 px wide, `height`
+  // tall), so its scale is set by whichever side is tighter.
+  const fontSize = 12 / Math.min(330 / vb[2], height / vb[3])
+
+  // Labels on boxes with nothing on top (and the selected one).
+  const labels = [...scene.boxes.filter(b => !scene.covered.has(b.id) || b.id === selected), ...scene.outside].map(b => {
+    const [x, y] = P(b.x + b.l / 2, b.y + b.w / 2, b.z + b.h)
+    return <text key={b.id} x={x} y={y} className={`iso-label ${scene.outside.includes(b) ? 'bad' : ''}`} fontSize={fontSize} strokeWidth={fontSize / 4} textAnchor="middle" dominantBaseline="middle"
+      onClick={() => onSelect?.(selected === b.id ? null : b.id)}>{label(b.id)}</text>
+  })
 
   return (
     <svg className="load-iso" style={{ height }} viewBox={vb.join(' ')} role="img" aria-label={description}

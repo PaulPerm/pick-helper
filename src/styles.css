@@ -308,5 +308,5 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
 .segmented button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
 .load-overflow { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: #FFE5E7; color: var(--destructive); font-size: 15px; font-weight: 600; }
 .load-iso { display: block; width: 100%; border-radius: 10px; background: #FAFAFC; }
-.iso-label { font-size: 9px; font-weight: 700; fill: #1C1C1E; paint-order: stroke; stroke: #fff; stroke-width: 2.5px; cursor: pointer; }
+.iso-label { font-weight: 700; fill: #1C1C1E; paint-order: stroke; stroke: #fff; cursor: pointer; }
 .iso-label.bad { fill: var(--destructive); }

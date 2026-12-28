@@ -36,6 +36,7 @@ export interface SizedLot extends Lot {
   reason: string
   confident: boolean
   maxDimIn?: number
+  long?: boolean      // a long-handled tool: small (1 point) but must lie lengthwise
   source?: string     // where the size came from: "keyword", or a catalog source like "package"
   estimated?: Size    // the size before the picker corrected it
   sourceConfidence?: number
@@ -69,7 +70,8 @@ export interface Plan {
 export const RULES = {
   points: { S: 1, M: 2, L: 8, XL: 20 } as Record<Size, number>,
   handMaxPoints: 2,       // all-S orders at or under this -> carry by hand
-  // When sizes are keyword guesses the packer can't be trusted alone, so these also apply:
+  // For lots sized only by title keywords the packer can't be trusted alone, so these also apply
+  // (counting those lots only):
   ucartMaxPoints: 11,     // above this -> pallet
   ucartMaxLarge: 0,       // more L items than this -> pallet
   pointsPerPallet: 40,    // rough pallet count when the packer couldn't see every box
@@ -343,6 +345,18 @@ export function sizeLot(lot: Lot): SizedLot {
     return { ...lot, size: 'XL', points: RULES.points.XL * lot.qty, reason: 'skid lot', confident: true }
   }
 
+  // Long-handled tools (shovel, rake, broom...) are "S-long": 1 point each, but they lie
+  // lengthwise (the packer places them; a U-boat carries several with overhang).
+  const tool = lot.text.match(FIT.longTool.match)
+  if (tool) {
+    const dims = dimsInches(lot.text)
+    return {
+      ...lot, size: 'S', points: RULES.points.S * lot.qty, confident: true, long: true,
+      reason: `"${tool[0].toLowerCase().replace(/\s+\d.*$/, '')}" · long${lot.qty > 1 ? ` · qty ${lot.qty}` : ''}`,
+      maxDimIn: dims.length ? Math.max(...dims) : undefined,
+    }
+  }
+
   let size: Size | null = null
   let reason = ''
   for (const rule of KEYWORDS) {
@@ -392,7 +406,7 @@ export function plan(lots: Lot[], overrides: Record<string, Size> = {}, catalog:
   })
   const points = items.reduce((a, i) => a + i.points, 0)
   const count = (s: Size) => items.filter(i => i.size === s).reduce((a, i) => a + i.qty, 0)
-  const xl = count('XL'), lg = count('L')
+  const xl = count('XL')
   const byId = new Map(items.map(i => [i.id, i]))
   const list = (xs: SizedLot[]) => xs.map(i => i.lot).join(', ')
 
@@ -408,12 +422,20 @@ export function plan(lots: Lot[], overrides: Record<string, Size> = {}, catalog:
     const i = byId.get(lotOf[b.id])!
     // A skid of tile / flooring / stone with no listed weight is assumed to be a heavy skid.
     const guess = isSkid(i) && RULES.heavy.words.test(i.text) ? RULES.heavy.skidLb : RULES.weightLb[i.size]
-    b.weightLb = b.weightLb ?? catalog[i.id]?.weightLb ?? guess
+    b.weightLb = b.weightLb ?? (catalog[i.id]?.weightLb ?? guess) * (b.bundle?.count ?? 1)
   }
-  const capped = items.reduce((a, i) => a + i.qty, 0) > boxes.length
+  const capped = items.reduce((a, i) => a + i.qty, 0) > boxes.reduce((a, b) => a + (b.bundle?.count ?? 1), 0)
   const lotLb = (id: string) => boxes.filter(b => lotOf[b.id] === id).reduce((a, b) => a + (b.weightLb ?? 0), 0)
   const weightLb = Math.round(boxes.reduce((a, b) => a + (b.weightLb ?? 0), 0))
   const confidentSizes = items.length > 0 && items.every(i => i.source !== 'keyword' && !i.estimated && (i.sourceConfidence ?? 0) >= CATALOG_CONFIDENT)
+
+  // Lots whose box is only a size-class guess from title keywords: the packer can't be trusted
+  // with them, so the points rules also apply. Listing/title dims, specific guesses (treads,
+  // long tools...), confident catalog sizes and sizes set by the picker are left to the packer.
+  const boxSource = new Map(boxes.map(b => [lotOf[b.id], b.source]))
+  const guessed = confidentSizes ? [] : items.filter(i => boxSource.get(i.id) === 'size-class' && !overrides[i.id])
+  const guessedPts = guessed.reduce((a, i) => a + i.points, 0)
+  const guessedLarge = guessed.filter(i => i.size === 'L')
 
   const skids = items.filter(isSkid)
   const heavySkids = skids.filter(i => lotLb(i.id) >= RULES.heavy.skidLb || RULES.heavy.words.test(i.text))
@@ -435,9 +457,9 @@ export function plan(lots: Lot[], overrides: Record<string, Size> = {}, catalog:
     tier = 'pallet'
     const out = ucart?.unplaced.map(id => byId.get(lotOf[id])!).filter(Boolean) ?? []
     reasons.push(out.length ? `won’t fit a U-boat: ${list([...new Set(out)])}` : `needs ${ucart?.units ?? 2} U-boats`)
-  } else if (!confidentSizes && (points > RULES.ucartMaxPoints || lg > RULES.ucartMaxLarge)) {
+  } else if (guessedPts > RULES.ucartMaxPoints || guessedLarge.length > RULES.ucartMaxLarge) {
     tier = 'pallet'
-    reasons.push(lg > RULES.ucartMaxLarge ? `large: ${list(items.filter(i => i.size === 'L'))}` : `load ${points} pts > ${RULES.ucartMaxPoints}`)
+    reasons.push(guessedLarge.length > RULES.ucartMaxLarge ? `large: ${list(guessedLarge)}` : `load ${guessedPts} pts > ${RULES.ucartMaxPoints}`)
   } else {
     tier = 'ucart'; reasons.push(`fits one U-boat (${points} pts)`)
   }

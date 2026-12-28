@@ -17,9 +17,14 @@ export interface Equipment {
   maxLoadLb: number
   support: number    // a box on boxes needs this share of its base supported
   longFlag: number   // long items (shovels, door frames) may overhang more; flag past this
+  longMax: number    // ... but never more than this
   allowLong: boolean // can long items overhang the ends? (not past a handle)
   pallet: boolean    // the deck is a wooden pallet on a jack
 }
+
+// A box may stand on its side or end if its height is at most this times its smallest footprint
+// side (else it would tip over), or if it leans against a U-boat's handle. TODO MEASURE
+export const TIP_RATIO = 1.5
 
 const PALLET_DECK = { l: 48, w: 40, h: 5.5 } // standard GMA pallet. TODO MEASURE
 
@@ -28,12 +33,13 @@ export const EQUIPMENT: Record<EquipId, Equipment> = {
   ucart: {
     id: 'ucart',
     deck: { l: 48, w: 18, h: 8 },
-    overhang: { x0: 0, x1: 0, y0: 4, y1: 4 }, // 4 in over the long sides, none at the handle end
+    overhang: { x0: 0, x1: 12, y0: 6, y1: 6 }, // none at the handle end, 12 in past the open end, 6 in each side
     maxStack: 48,
     maxLoadLb: 1200,
     support: 0.7,
-    longFlag: 6,
-    allowLong: false,
+    longFlag: 12,
+    longMax: 24,
+    allowLong: true, // shovels, rakes... lie lengthwise and overhang the open end (never the handle end)
     pallet: false,
   },
   // Wooden pallet on a manual pallet jack. TODO MEASURE
@@ -45,6 +51,7 @@ export const EQUIPMENT: Record<EquipId, Equipment> = {
     maxLoadLb: 2500,
     support: 0.7,
     longFlag: 6,
+    longMax: Infinity,
     allowLong: true,
     pallet: true,
   },
@@ -57,6 +64,7 @@ export const EQUIPMENT: Record<EquipId, Equipment> = {
     maxLoadLb: 4500,
     support: 0.7,
     longFlag: 6,
+    longMax: Infinity,
     allowLong: true,
     pallet: true,
   },

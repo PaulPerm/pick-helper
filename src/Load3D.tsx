@@ -193,17 +193,47 @@ function Jack({ equip }: { equip: Equipment }) {
   )
 }
 
+// A plain grey mannequin, 5'9" (PERSON_IN), facing the load (+y): head, neck, tapered torso,
+// arms at the sides, two legs and feet. Proportions from a standard adult figure.
+const SKIN = '#B4B4BA', LOWER = '#9D9DA4'
+function Capsule({ x, z0, z1, r, color = SKIN, tilt = 0 }: { x: number; z0: number; z1: number; r: number; color?: string; tilt?: number }) {
+  return (
+    <mesh position={pos(x, 0, (z0 + z1) / 2)} rotation={[0, 0, tilt]}>
+      <capsuleGeometry args={[r * S, Math.max(0.01, z1 - z0 - 2 * r) * S, 4, 12]} />
+      <meshLambertMaterial color={color} />
+    </mesh>
+  )
+}
 function Person({ x, y }: { x: number; y: number }) {
-  const head = 4.5, body = PERSON_IN - head * 2 - 1
+  const k = PERSON_IN / 69 // everything below is for a 69 in figure
+  const hip = 35 * k, shoulder = 56.5 * k
   return (
     <group position={pos(x, y, 0)}>
-      <mesh position={pos(0, 0, body / 2)}>
-        <capsuleGeometry args={[PERSON_R * S, (body - 2 * PERSON_R) * S, 4, 12]} />
-        <meshLambertMaterial color="#B4B4BA" />
+      {/* legs and feet */}
+      {[-3.9, 3.9].map(dx => (
+        <group key={dx}>
+          <Capsule x={dx * k} z0={2 * k} z1={hip + 2 * k} r={2.9 * k} color={LOWER} />
+          <Slab x={(dx - 2) * k} y={-3 * k} z={0} l={4 * k} w={9.5 * k} h={2.6 * k} color={LOWER} />
+        </group>
+      ))}
+      {/* torso: wider at the shoulders, flattened front to back */}
+      <mesh position={pos(0, 0, (hip + shoulder) / 2)} scale={[1, 1, 0.58]}>
+        <cylinderGeometry args={[8.2 * k * S, 6.8 * k * S, (shoulder - hip) * S, 16]} />
+        <meshLambertMaterial color={SKIN} />
       </mesh>
-      <mesh position={pos(0, 0, PERSON_IN - head)}>
-        <sphereGeometry args={[head * S, 16, 12]} />
-        <meshLambertMaterial color="#B4B4BA" />
+      <mesh position={pos(0, 0, shoulder)} scale={[1, 0.45, 0.58]}>
+        <sphereGeometry args={[8.2 * k * S, 16, 10]} />
+        <meshLambertMaterial color={SKIN} />
+      </mesh>
+      {/* arms hanging at the sides, slightly out from the body */}
+      {[-1, 1].map(side => (
+        <Capsule key={side} x={side * 10.3 * k} z0={30 * k} z1={(shoulder + 1) } r={2.1 * k} tilt={side * 0.06} />
+      ))}
+      {/* neck and head */}
+      <Capsule x={0} z0={shoulder + 1 * k} z1={61 * k} r={2.3 * k} />
+      <mesh position={pos(0, 0.6 * k, 64.6 * k)} scale={[0.86, 1.12, 0.98]}>
+        <sphereGeometry args={[4.1 * k * S, 18, 14]} />
+        <meshLambertMaterial color={SKIN} />
       </mesh>
     </group>
   )

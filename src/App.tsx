@@ -200,10 +200,12 @@ export default function App() {
     // The U-boat must take the whole order in one trip; pallets can be several.
     const overflow = r.unplaced.length > 0 || (viewEquip === 'ucart' && r.units > 1)
     const weightLb = Math.round(r.unitWeights.reduce((a, w) => a + w, 0))
-    return { spec, r, lot: p.lotOf, lotById, boxes: p.boxes, capped: p.capped, lowConf, overflow, weightLb, unplaced: p.boxes.filter(b => r.unplaced.includes(b.id)) }
+    const boxById = new Map(p.boxes.map(b => [b.id, b]))
+    return { spec, r, lot: p.lotOf, lotById, boxById, boxes: p.boxes, capped: p.capped, lowConf, overflow, weightLb, unplaced: p.boxes.filter(b => r.unplaced.includes(b.id)) }
   }, [viewEquip, p, lots, hasLots, catalogs])
   const pallets = p.pallets
-  const pickedLot = picked3d && load ? load.lotById[load.lot[picked3d]] : undefined
+  const pickedBundle = picked3d && load ? load.boxById.get(picked3d)?.bundle : undefined
+  const pickedLot = picked3d && load && !pickedBundle ? load.lotById[load.lot[picked3d]] : undefined
   const onResult = !scanning && tab === 'scan' && screen === 'result' && hasLots
   const spotEntry = spot ? log.find(e => e.ts === spot && statusOf(e) === 'unconfirmed') : undefined
   const retripEntry = retripFor ? log.find(e => e.ts === retripFor) : undefined
@@ -579,7 +581,10 @@ export default function App() {
                   units: load.r.units,
                   boxes: load.r.boxes,
                   unplaced: load.unplaced,
-                  label: (id: string) => load.lotById[load.lot[id]]?.lot ?? id,
+                  label: (id: string) => {
+                    const bundle = load.boxById.get(id)?.bundle
+                    return bundle ? `${bundle.count}x ${bundle.name}` : load.lotById[load.lot[id]]?.lot ?? id
+                  },
                   selected: picked3d,
                   lowConf: load.lowConf,
                   onSelect: setPicked3d,
@@ -594,7 +599,9 @@ export default function App() {
                 ) : flat
               })()}
               <p className="load-caption" aria-live="polite">
-                {pickedLot
+                {pickedBundle
+                  ? <><b>{pickedBundle.count}x {pickedBundle.name}</b>, stacked as one bundle · lots {pickedBundle.lots.map(id => load.lotById[id]?.lot ?? id).join(', ')}</>
+                  : pickedLot
                   ? <><b>Lot {pickedLot.lot}</b> · {pickedLot.text || '(no title)'}{(() => {
                       const e = enrichedFor(pickedLot, catalogs)
                       if (!e) return null

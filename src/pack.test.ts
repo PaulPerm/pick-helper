@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseLots, plan } from './engine'
 import { EQUIPMENT } from './equipment'
-import { boxesFor } from './fit'
+import { boxesFor, type Box } from './fit'
 import { packLoad, PALLET, type PackedBox } from './pack'
 
 // The 23-lot test order. pp/r titles are typical items; the rest are from ground_truth.csv.
@@ -145,5 +145,57 @@ describe('equipment tiers', () => {
     const cat = Object.fromEntries(lots.map(l => [l.id, { size: 'L' as const, confidence: 0.95, source: 'package', dims: { l: 22, w: 18, h: 14 }, weightLb: 30 }]))
     expect(plan(lots).tier).toBe('pallet')          // keyword guesses: 6 x M = 12 pts > 11
     expect(plan(lots, {}, cat).tier).toBe('ucart')  // real boxes: they pack on one U-boat
+  })
+})
+
+describe('U-boat: tipping, overhang and better guesses', () => {
+  const TRIO = '1724 30x13x36 Wall Cabinet\n1345 Dusk Cherry Stair Tread + Riser Kit (2-Pack)\n1592 Commercial Electric LED High Bay 18000 lm'
+  const box = (id: string, l: number, w: number, h: number, title = 'Box'): Box => ({ id, title, l, w, h, source: 'listing' })
+
+  it('wall cabinet + stair tread kit + high bay fit on one U-boat', () => {
+    const p = plan(parseLots(TRIO))
+    expect(p.load?.unplaced).toEqual([])
+    expect(p.load?.units).toBe(1)
+    expect(p.tier).toBe('ucart')
+  })
+
+  it('better guesses: tread kit 48 x 12 x 6 (long), high bay 24 x 16 x 8', () => {
+    const { boxes } = boxesFor(parseLots(TRIO))
+    const d = (id: string) => { const b = boxes.find(x => x.id === id)!; return [b.l, b.w, b.h] }
+    expect(d('1345')).toEqual([48, 12, 6])
+    expect(boxes.find(x => x.id === '1345')!.long).toBe(true)
+    expect(d('1592')).toEqual([24, 16, 8])
+  })
+
+  it('a box may stand up: a 40 x 34 x 10 panel only fits the 30 in wide U-boat on its edge, against the handle', () => {
+    const r = packLoad([box('p', 40, 34, 10)], EQUIPMENT.ucart)
+    expect(r.unplaced).toEqual([])
+    const b = r.boxes[0]
+    expect(b.h).toBeGreaterThan(10)     // stood up
+    expect(b.x).toBe(0)                 // leaning on the handle (34 high > 1.5 x 10)
+    expect(packLoad([box('p', 40, 34, 10)], EQUIPMENT.pallet).boxes[0].h).toBe(10) // flat when it fits flat
+  })
+
+  it('a 30 x 30 x 30 box still does not fit a U-boat', () => {
+    expect(packLoad([box('cube', 30, 30, 30)], EQUIPMENT.ucart).unplaced).toEqual(['cube'])
+  })
+
+  it('a fridge is never tipped', () => {
+    const fridge = { ...box('f', 70, 33, 30, 'GE 21 cu ft Top Freezer Refrigerator'), upright: true }
+    const r = packLoad([fridge], EQUIPMENT.pallet)
+    expect(r.unplaced).toEqual([])
+    expect(r.boxes[0].h).toBe(70) // standing, even past the 60 in stack limit (nothing goes on top)
+    expect(packLoad([fridge], EQUIPMENT.ucart).unplaced).toEqual(['f']) // 33 x 30 footprint > 30 in wide
+    expect(boxesFor(parseLots('1500 GE Top Freezer Refrigerator')).boxes[0].upright).toBe(true)
+    expect(boxesFor(parseLots('1500 Zinc Flat Washers 100-Pack')).boxes[0].upright).toBeUndefined()
+  })
+
+  it('U-boat overhang: 6 in each side, 12 in past the open end, none at the handle; long items up to 24 in', () => {
+    const u = EQUIPMENT.ucart
+    expect(u.overhang).toEqual({ x0: 0, x1: 12, y0: 6, y1: 6 })
+    const ok = packLoad([{ ...box('pole', 72, 4, 4, 'Extension Pole'), long: true }], u)
+    expect(ok.boxes[0]).toMatchObject({ x: 0, overhang: 24 })
+    expect(ok.note).toMatch(/overhang 24 in/)
+    expect(packLoad([{ ...box('pole', 80, 4, 4, 'Extension Pole'), long: true }], u).unplaced).toEqual(['pole'])
   })
 })
