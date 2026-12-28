@@ -1,7 +1,7 @@
 # Pick Helper v0.1
 
 Phone web app for warehouse pickers: enter the lots from a pick sheet and it recommends
-**By hand / U-cart / Flat cart / Pallet**, plus a pick list grouped by zone.
+**By hand / U-boat cart / Pallet + jack / Electric jack**, plus a pick list grouped by zone.
 
 ## Run locally
 
@@ -36,23 +36,25 @@ No backend and no API keys. Everything runs in the browser, and the log is store
 | none | inside floor | check title/dims |
 | `w` | inside wall | check title/dims |
 | `o` / `ow` | outside floor / wall | check title/dims |
-| `s` `c` `os` | skid | always pallet |
+| `s` `c` `os` | skid | pallet + jack (electric jack if heavy) |
 
 Each lot gets a size from **keywords** (`src/engine.ts` → `KEYWORDS`) and **dims in the title**
 (`32x32`, `9 ft`, `80 in`), whichever is bigger. Points: S=1, M=2, L=8, XL=20.
 
-- any XL or skid → pallet
-- 3+ large items or ≥22 pts → pallet
-- any large item or ≥12 pts → flat cart
+- heavy skid (≥1500 lb, or tile / flooring / stone / concrete …) or ≥2000 lb total → electric jack
 - all small and ≤2 pts → hand
-- otherwise → U-cart
+- any XL or skid → pallet + jack
+- doesn't pack on one U-boat cart (deck, height, weight) → pallet + jack
+- sizes are only keyword guesses and >11 pts or any large item → pallet + jack
+- otherwise → U-boat cart
 
-All the numbers are in `RULES` at the top of `src/engine.ts`.
+The thresholds are in `RULES` at the top of `src/engine.ts`; equipment sizes and weight limits
+are in `src/equipment.ts` (placeholders until measured).
 
 ## What to report back
 
 1. **Export CSV** from the Log section. It has one row per lot with predicted vs actual, your size corrections, and notes. Aim for 20+ orders.
-2. **Misses**, especially orders where it said U-cart and you needed more, or the reverse.
+2. **Misses**, especially orders where it said U-boat and you needed more, or the reverse.
 3. **Wrong-size items**. Every badge you tapped tells me which keyword or dim rule to fix.
 4. **Scan quality**: did Scan Text pick up the lot rows cleanly, or did lots get missed/merged? A screenshot of the pasted text helps (crop out customer info).
 5. **Any new suffixes** or locations it doesn't know.

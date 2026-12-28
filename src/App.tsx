@@ -6,23 +6,29 @@ import {
   shouldSpotCheck, statusOf, toCsv, type LogEntry,
 } from './log'
 import { checkLots, type LotCheck } from './ocrcheck'
-import { TIERS, TIER_LABEL, SIZES, SIZE_LABEL } from './vocab'
+import { TIERS, TIER_LABEL, TIER_SHORT, SIZES, SIZE_LABEL } from './vocab'
 import { useLiveScan, type Capture } from './useLiveScan'
 import Scanner from './Scanner'
 import ScanStrip from './ScanStrip'
 import LotEditor, { type LotDraft } from './LotEditor'
 import Boundary from './Boundary'
+import LoadIso from './LoadIso'
 import CatalogPanel from './CatalogPanel'
 import CatalogAdmin from './CatalogAdmin'
 import { enrichedFor, loadCatalogs } from './catalog'
 import { indexCatalogs, snapToCatalog } from './enrich/snap'
 import { FUSE } from './enrich/fuse'
 import type { Catalog } from './enrich/types'
-import { boxesFor, DECKS } from './fit'
-import { packLoad, PALLET, type DeckSpec } from './pack'
+import { EQUIPMENT, type EquipId } from './equipment'
+import { packLoad } from './pack'
 
 // three.js is large: only load it when someone opens "Show load".
 const Load3D = lazy(() => import('./Load3D'))
+
+// Phones without WebGL get the 2D isometric view (also shown while three.js loads).
+const webgl = (() => {
+  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') ?? c.getContext('webgl')) } catch { return false }
+})()
 
 type Tab = 'scan' | 'stats' | 'log'
 type Screen = 'idle' | 'entry' | 'result'
@@ -164,6 +170,7 @@ export default function App() {
   })
 
   const [showLoad, setShowLoad] = useState(false)
+  const [viewPick, setViewPick] = useState<EquipId | null>(null) // equipment previewed in the load view
   const [picked3d, setPicked3d] = useState<string | null>(null)
   const [showPerson, setShowPerson] = useState(true)
 
@@ -172,33 +179,30 @@ export default function App() {
     const out: Record<string, CatalogSize> = {}
     for (const l of lots) {
       const e = enrichedFor(l, catalogs)
-      if (e && e.sources[0]?.kind !== 'keyword') out[l.id] = { size: e.sizeClass, confidence: e.confidence, source: e.sources[0].kind }
+      if (e && e.sources[0]?.kind !== 'keyword') out[l.id] = { size: e.sizeClass, confidence: e.confidence, source: e.sources[0].kind, dims: e.dims, weightLb: e.weightLb }
     }
     return out
   }, [lots, catalogs])
   const p = useMemo(() => plan(lots, overrides, catalogSizes), [lots, overrides, catalogSizes])
   const hasLots = lots.length > 0
 
-  // The order packed onto the recommended equipment (src/pack.ts). Cheap, so it always runs:
-  // it also gives the real pallet count. The 3D view only loads when "Show load" is open.
+  // The order packed on equipment (src/pack.ts). The plan already packed it on the recommended
+  // equipment; the picker in "Show load" previews it on another option. The 3D view only loads
+  // when "Show load" is open.
+  const viewEquip: EquipId = viewPick ?? (p.tier === 'hand' ? 'ucart' : p.tier)
   const load = useMemo(() => {
-    if (p.tier === 'hand' || !hasLots) return null
-    const d = DECKS[p.tier]
-    const spec: DeckSpec = p.tier === 'pallet' ? PALLET
-      : { l: d.l, w: d.w, overhang: d.overhang, maxStack: d.h, support: RULES.pallet.support, longFlag: RULES.pallet.longFlag }
-    const { boxes, lot } = boxesFor(lots, undefined, l => {
-      const e = enrichedFor(l, catalogs)
-      return e?.dims ? { dims: e.dims, weightLb: e.weightLb, confidence: e.confidence } : undefined
-    })
-    const r = packLoad(boxes, spec)
+    if (!hasLots) return null
+    const spec = EQUIPMENT[viewEquip]
+    const r = viewEquip === p.tier && p.load ? p.load : packLoad(p.boxes, spec)
     const lotById = Object.fromEntries(lots.map(l => [l.id, l]))
-    const capped = lots.reduce((a, l) => a + l.qty, 0) > boxes.length // very big orders are only partly drawn
     // With a catalog loaded, sizes below the confidence bar are drawn dashed.
-    const lowConf = new Set(Object.keys(catalogs).length ? boxes.filter(b => (b.confidence ?? 0) < FUSE.confidentAt).map(b => b.id) : [])
-    return { d, spec, r, lot, lotById, boxes, capped, lowConf, unplaced: boxes.filter(b => r.unplaced.includes(b.id)) }
-  }, [p.tier, lots, hasLots, catalogs])
-  // Pallet count from the packer; points/40 only when the packer couldn't see every box.
-  const pallets = p.tier === 'pallet' && load && !load.capped ? load.r.units : p.pallets
+    const lowConf = new Set(Object.keys(catalogs).length ? p.boxes.filter(b => (b.confidence ?? 0) < FUSE.confidentAt).map(b => b.id) : [])
+    // The U-boat must take the whole order in one trip; pallets can be several.
+    const overflow = r.unplaced.length > 0 || (viewEquip === 'ucart' && r.units > 1)
+    const weightLb = Math.round(r.unitWeights.reduce((a, w) => a + w, 0))
+    return { spec, r, lot: p.lotOf, lotById, boxes: p.boxes, capped: p.capped, lowConf, overflow, weightLb, unplaced: p.boxes.filter(b => r.unplaced.includes(b.id)) }
+  }, [viewEquip, p, lots, hasLots, catalogs])
+  const pallets = p.pallets
   const pickedLot = picked3d && load ? load.lotById[load.lot[picked3d]] : undefined
   const onResult = !scanning && tab === 'scan' && screen === 'result' && hasLots
   const spotEntry = spot ? log.find(e => e.ts === spot && statusOf(e) === 'unconfirmed') : undefined
@@ -315,7 +319,7 @@ export default function App() {
   const clearPickup = () => {
     setPages([]); setLots([]); setDismissed(new Set()); setLotPage({}); setChecks({})
     setOverrides({}); setPicked(new Set()); setCorrection(null); setRetake(null)
-    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false); setPicked3d(null)
+    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false); setPicked3d(null); setViewPick(null)
     setFixed(new Set()); scanMs.current = undefined
   }
 
@@ -555,24 +559,40 @@ export default function App() {
           </button>
           {showLoad && load && (
             <div className="load-body">
-              <Boundary fallback={<p className="load-msg">3D preview isn’t available on this device.</p>}>
-                <Suspense fallback={<p className="load-msg">Loading 3D…</p>}>
-                  <Load3D
-                    deck={load.spec}
-                    kind={p.tier === 'pallet' ? 'pallet' : 'cart'}
-                    units={load.r.units}
-                    boxes={load.r.boxes}
-                    unplaced={load.unplaced}
-                    longFlag={load.spec.longFlag}
-                    label={id => load.lotById[load.lot[id]]?.lot ?? id}
-                    selected={picked3d}
-                    lowConf={load.lowConf}
-                    onSelect={setPicked3d}
-                    person={showPerson}
-                    description={`${plural(load.r.units, p.tier === 'pallet' ? 'pallet' : 'cart')} with ${plural(load.r.boxes.length, 'box')}${load.unplaced.length ? `, ${load.unplaced.length} won't fit` : ''}`}
-                  />
-                </Suspense>
-              </Boundary>
+              <div className="segmented" role="radiogroup" aria-label="Preview on">
+                {(['ucart', 'pallet', 'heavy'] as EquipId[]).map(t => (
+                  <button key={t} role="radio" aria-checked={viewEquip === t} className={viewEquip === t ? 'on' : ''}
+                    onClick={() => { setViewPick(t === p.tier ? null : t); setPicked3d(null) }}>
+                    {TIER_SHORT[t]}{t === p.tier ? ' ✓' : ''}
+                  </button>
+                ))}
+              </div>
+              {load.overflow && (
+                <p className="load-overflow" role="alert">
+                  Doesn’t fit {viewEquip === 'ucart' ? 'one U-boat' : `the ${TIER_SHORT[viewEquip].toLowerCase()}`}
+                  {load.r.unplaced.length ? `: ${plural(load.r.unplaced.length, 'box')} too big or too heavy` : `: needs ${load.r.units} carts`}
+                </p>
+              )}
+              {(() => {
+                const viewProps = {
+                  equip: load.spec,
+                  units: load.r.units,
+                  boxes: load.r.boxes,
+                  unplaced: load.unplaced,
+                  label: (id: string) => load.lotById[load.lot[id]]?.lot ?? id,
+                  selected: picked3d,
+                  lowConf: load.lowConf,
+                  onSelect: setPicked3d,
+                  person: showPerson,
+                  description: `${TIER_LABEL[viewEquip]}: ${plural(load.r.units, load.spec.pallet ? 'pallet' : 'cart')} with ${plural(load.r.boxes.length, 'box')}${load.unplaced.length ? `, ${load.unplaced.length} won't fit` : ''}`,
+                }
+                const flat = <LoadIso {...viewProps} />
+                return webgl ? (
+                  <Boundary fallback={flat}>
+                    <Suspense fallback={flat}><Load3D {...viewProps} /></Suspense>
+                  </Boundary>
+                ) : flat
+              })()}
               <p className="load-caption" aria-live="polite">
                 {pickedLot
                   ? <><b>Lot {pickedLot.lot}</b> · {pickedLot.text || '(no title)'}{(() => {
@@ -584,7 +604,8 @@ export default function App() {
                         {e.sources.length > 1 ? ` · also: ${e.sources.slice(1).map(x => SOURCE_LABEL[x.kind] ?? x.kind).join(', ')}` : ''}
                         {e.flags.length ? ` · ⚠ ${e.flags.join(', ')}` : ''}</span>
                     })()}</>
-                  : <>{load.d.label}, about {load.spec.l}×{load.spec.w} in. {load.r.units > 1 ? `${plural(load.r.units, p.tier === 'pallet' ? 'pallet' : 'cart')}, side by side. ` : ''}
+                  : <>{TIER_LABEL[viewEquip]}, deck {load.spec.deck.l}×{load.spec.deck.w} in. {load.r.units > 1 ? `${plural(load.r.units, load.spec.pallet ? 'pallet' : 'cart')}, side by side. ` : ''}
+                    About {load.weightLb} lb.{' '}
                     {load.unplaced.length ? `${plural(load.unplaced.length, 'box')} won’t fit at all (red).` : `All ${plural(load.r.boxes.length, 'box')} fit.`}</>}
               </p>
               {load.r.note && <p className="load-caption amber">⚠ {load.r.note[0].toUpperCase() + load.r.note.slice(1)}.</p>}

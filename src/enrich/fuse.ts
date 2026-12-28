@@ -13,7 +13,7 @@ export const FUSE = {
   confidentAt: 0.6,    // at/above this, real dims are used for packing and tiers
 }
 
-// Size class from dims + weight, in the engine's terms (S hand, M U-cart, L flat cart, XL pallet).
+// Size class from dims + weight, in the engine's terms (S hand, M U-boat, L large, XL skid/pallet).
 export function sizeClassOf(d: Dims, weightLb?: number): Size {
   const w = weightLb ?? 0
   // Long thin boxes (blinds, rods, trim) ride a U-cart unless they're very long or heavy.

@@ -1,8 +1,16 @@
 // Pick Helper engine: parse lots -> size each -> recommend equipment.
-// All tunable numbers live in RULES / KEYWORDS so feedback can adjust them.
+// All tunable numbers live in RULES / KEYWORDS so feedback can adjust them; equipment sizes and
+// limits live in src/equipment.ts.
+//
+// Note: fit.ts imports this module and this module imports fit.ts. That is safe because neither
+// uses the other's exports while loading, only inside functions.
+import { EQUIPMENT, type EquipId } from './equipment'
+import { boxesFor, FIT, type Box } from './fit'
+import { packLoad, type LoadPack } from './pack'
 
 export type Size = 'S' | 'M' | 'L' | 'XL'
-export type Tier = 'hand' | 'ucart' | 'flat' | 'pallet'
+// hand = by hand, ucart = U-boat cart, pallet = pallet + manual jack, heavy = electric jack.
+export type Tier = 'hand' | EquipId
 export type Zone =
   | 'rack' | 'prepick' | 'floor' | 'wall' | 'skid'
   | 'outside' | 'outside-wall' | 'outside-skid'
@@ -34,16 +42,26 @@ export interface SizedLot extends Lot {
 }
 
 // A confident size for a lot from the auction catalog (src/enrich), used instead of keywords.
-export interface CatalogSize { size: Size; confidence: number; source: string }
+export interface CatalogSize {
+  size: Size; confidence: number; source: string
+  dims?: { l: number; w: number; h: number } // box size, used for packing when confident
+  weightLb?: number
+}
 export const CATALOG_CONFIDENT = 0.6
 
 export interface Plan {
   tier: Tier
   points: number
-  pallets: number
+  pallets: number        // units of the chosen equipment (pallets for pallet/heavy, else 0)
   items: SizedLot[]
   reasons: string[]
   byZone: [Zone, SizedLot[]][]
+  boxes: Box[]           // one per unit of qty (capped), with weights filled in
+  lotOf: Record<string, string> // box id -> lot id
+  capped: boolean        // the order has more units than boxes
+  weightLb: number       // estimated total
+  confidentSizes: boolean // every lot sized from a confident catalog listing: the packer decides alone
+  load: LoadPack | null  // the order packed on the chosen equipment
 }
 
 // ---------- tunables ----------
@@ -51,24 +69,25 @@ export interface Plan {
 export const RULES = {
   points: { S: 1, M: 2, L: 8, XL: 20 } as Record<Size, number>,
   handMaxPoints: 2,       // all-S orders at or under this -> carry by hand
-  flatAtPoints: 12,       // at/above -> flat cart
-  palletAtPoints: 22,     // at/above -> pallet
-  palletAtLargeCount: 3,  // this many L items -> pallet
-  pointsPerPallet: 40,    // rough capacity for "~N pallets"
+  // When sizes are keyword guesses the packer can't be trusted alone, so these also apply:
+  ucartMaxPoints: 11,     // above this -> pallet
+  ucartMaxLarge: 0,       // more L items than this -> pallet
+  pointsPerPallet: 40,    // rough pallet count when the packer couldn't see every box
+  // Estimated weight per item when the listing gives none (lb).
+  weightLb: { S: 5, M: 20, L: 60, XL: 250 } as Record<Size, number>,
+  // Electric jack: a skid lot that is heavy or of heavy material, or a heavy order overall.
+  heavy: {
+    skidLb: 1500,
+    totalLb: 2000,
+    words: /\b(tiles?|flooring|laminate|vinyl plank|stone|pavers?|concrete|mortar|grout|underlayment)\b/i,
+  },
+  maxBoxes: 200,          // boxes packed per order (one per unit of qty)
   maxFeet: 16,            // ignore ft values above this (cords, hoses, tarps)
   maxInches: 120,
   maxQty: 20,             // a bare number up to this, right after a titled lot, is its Qty Sold
   // Highest lot number per auction, when known. A suffix-less lot above it that ends in
   // 0/5 is treated as an OCR misread of o/s (e.g. "7770" -> "777o"). Empty = unknown.
   auctionMaxLot: {} as Record<string, number>,
-  // Pallet loading (src/pack.ts). Inches.
-  pallet: {
-    l: 48, w: 40, h: 5.5,  // standard GMA pallet
-    overhang: 3,           // a box may stick out this far past each edge
-    longFlag: 6,           // long items may overhang more; flag anything past this
-    maxStack: 60,          // stack height above the deck
-    support: 0.7,          // a box on boxes needs this share of its base supported
-  },
 }
 
 // Words that make up an auction header line, e.g. "1120 HOME IMPROVEMENT", "1119 TOOL & BATTERY".
@@ -138,11 +157,11 @@ export const KEYWORDS: KeywordRule[] = [
   // S - one hand
   { re: /batter(y|ies)|clip light|flashlight|filter|detector|eyeshade|burner|\btips\b|\block\b|deadbolt|\bknob|lever|hinge|bit set|\bbits?\b|blade|hole saw|hole dozer|attachment|accessor|register|\bvest\b|jacket|gloves|pants|\btape\b|socket|wrench|pliers|screwdriver|rotary tool|path light|bulb|cabinet pull|\bpulls?\b|cylinder|handle ?set|mailbox mount|door ?stops?|door ?mats?|washers\b/, size: 'S' },
 
-  // L - flat cart
+  // L - large (U-boat if it packs, else pallet)
   { re: /christmas tree|\btree\b/, size: 'L', not: /tree (stand|pruner|trimmer|topper|skirt|collar|bag|storage)|pruner/ },
   { re: /microwave|cabinet|shower base|\bsink\b|\bpanel\b|door frame|\bdoor\b|\bchair\b|countertop|drawer|mower|table saw|miter saw|workbench|ladder|toilet|water heater|dresser|\bdesk\b|\btable\b|grill|fire pit|\bwindow\b/, size: 'L' },
 
-  // M - U-cart (no generic "light" catch-all: lights are sized by a specific phrase or dims)
+  // M - U-boat cart (no generic "light" catch-all: lights are sized by a specific phrase or dims)
   { re: /drill|impact|driver|\bsaw\b|oscillating|sander|grinder|glue gun|caulk|\bpump\b|blower|compressor|vacuum|\bvac\b|work light|high bay|underlayment|roofing|box lot|assorted|bucket|organizer|tool bag|shelving|tread|coffee|heater|\bfan\b|inverter|jump starter|charger|trimmer|nailer|stapler|tarp|hose|shovel|rake|broom|blinds?\b|shades?\b|fixture|chandelier|tote|mailbox|tree stand|pruner/, size: 'M' },
 ]
 
@@ -374,36 +393,70 @@ export function plan(lots: Lot[], overrides: Record<string, Size> = {}, catalog:
   const points = items.reduce((a, i) => a + i.points, 0)
   const count = (s: Size) => items.filter(i => i.size === s).reduce((a, i) => a + i.qty, 0)
   const xl = count('XL'), lg = count('L')
+  const byId = new Map(items.map(i => [i.id, i]))
+  const list = (xs: SizedLot[]) => xs.map(i => i.lot).join(', ')
+
+  // One box per unit. Sizes set by the picker use that size's box; confident catalog dims are
+  // used as-is (never for skid lots, which stay pallet-size).
+  const { boxes, lot: lotOf } = boxesFor(lots, RULES.maxBoxes, l => {
+    const o = overrides[l.id]
+    if (o) { const [a, b, c] = FIT.sizeClass[o]; return { dims: { l: a, w: b, h: c }, confidence: 1 } }
+    const c = catalog[l.id]
+    return c?.dims && !isSkid(l) ? { dims: c.dims, weightLb: c.weightLb, confidence: c.confidence } : undefined
+  })
+  for (const b of boxes) {
+    const i = byId.get(lotOf[b.id])!
+    // A skid of tile / flooring / stone with no listed weight is assumed to be a heavy skid.
+    const guess = isSkid(i) && RULES.heavy.words.test(i.text) ? RULES.heavy.skidLb : RULES.weightLb[i.size]
+    b.weightLb = b.weightLb ?? catalog[i.id]?.weightLb ?? guess
+  }
+  const capped = items.reduce((a, i) => a + i.qty, 0) > boxes.length
+  const lotLb = (id: string) => boxes.filter(b => lotOf[b.id] === id).reduce((a, b) => a + (b.weightLb ?? 0), 0)
+  const weightLb = Math.round(boxes.reduce((a, b) => a + (b.weightLb ?? 0), 0))
+  const confidentSizes = items.length > 0 && items.every(i => i.source !== 'keyword' && !i.estimated && (i.sourceConfidence ?? 0) >= CATALOG_CONFIDENT)
+
+  const skids = items.filter(isSkid)
+  const heavySkids = skids.filter(i => lotLb(i.id) >= RULES.heavy.skidLb || RULES.heavy.words.test(i.text))
+  const ucart = items.length ? packLoad(boxes, EQUIPMENT.ucart) : null
+  const fitsUcart = !!ucart && ucart.units <= 1 && !ucart.unplaced.length && !capped
+
   const reasons: string[] = []
   let tier: Tier
-
   if (!items.length) tier = 'hand'
-  else if (xl > 0) {
-    tier = 'pallet'
-    reasons.push(`skid-size: ${items.filter(i => i.size === 'XL').map(i => i.lot).join(', ')}`)
-  } else if (lg >= RULES.palletAtLargeCount) {
-    tier = 'pallet'; reasons.push(`${lg} large items`)
-  } else if (points >= RULES.palletAtPoints) {
-    tier = 'pallet'; reasons.push(`load ${points} pts ≥ ${RULES.palletAtPoints}`)
-  } else if (lg > 0 || points >= RULES.flatAtPoints) {
-    tier = 'flat'
-    if (lg) reasons.push(`large: ${items.filter(i => i.size === 'L').map(i => i.lot).join(', ')}`)
-    else reasons.push(`load ${points} pts ≥ ${RULES.flatAtPoints}`)
+  else if (heavySkids.length || weightLb >= RULES.heavy.totalLb) {
+    tier = 'heavy'
+    reasons.push(heavySkids.length ? `heavy skid: ${list(heavySkids)}` : `about ${weightLb} lb`)
   } else if (items.every(i => i.size === 'S') && points <= RULES.handMaxPoints) {
     tier = 'hand'; reasons.push('few small items')
+  } else if (xl > 0 || skids.length) {
+    tier = 'pallet'
+    reasons.push(`skid-size: ${list(items.filter(i => i.size === 'XL' || isSkid(i)))}`)
+  } else if (!fitsUcart) {
+    tier = 'pallet'
+    const out = ucart?.unplaced.map(id => byId.get(lotOf[id])!).filter(Boolean) ?? []
+    reasons.push(out.length ? `won’t fit a U-boat: ${list([...new Set(out)])}` : `needs ${ucart?.units ?? 2} U-boats`)
+  } else if (!confidentSizes && (points > RULES.ucartMaxPoints || lg > RULES.ucartMaxLarge)) {
+    tier = 'pallet'
+    reasons.push(lg > RULES.ucartMaxLarge ? `large: ${list(items.filter(i => i.size === 'L'))}` : `load ${points} pts > ${RULES.ucartMaxPoints}`)
   } else {
-    tier = 'ucart'; reasons.push(`load ${points} pts, nothing large`)
+    tier = 'ucart'; reasons.push(`fits one U-boat (${points} pts)`)
   }
 
-  const pallets = tier === 'pallet' ? Math.max(1, Math.ceil(points / RULES.pointsPerPallet)) : 0
+  const load = tier === 'hand' ? null : tier === 'ucart' ? ucart : packLoad(boxes, EQUIPMENT[tier])
+  const pallets = tier === 'pallet' || tier === 'heavy'
+    ? (load && !capped ? Math.max(1, load.units) : Math.max(1, Math.ceil(points / RULES.pointsPerPallet)))
+    : 0
   if (items.some(i => !i.confident)) reasons.push('some items guessed — check "?" lots')
 
   const byZone = ZONE_ORDER
     .map(z => [z, items.filter(i => i.zone === z)] as [Zone, SizedLot[]])
     .filter(([, list]) => list.length)
 
-  return { tier, points, pallets, items, reasons, byZone }
+  return { tier, points, pallets, items, reasons, byZone, boxes, lotOf, capped, weightLb, confidentSizes, load }
 }
+
+// A skid lot: s / os / c suffix, or "skid" in the title.
+export const isSkid = (l: Lot) => l.suffix === 's' || l.suffix === 'os' || l.suffix === 'c' || /\bskid\b/i.test(l.text)
 
 
 // ---------- lot-number OCR candidates ----------

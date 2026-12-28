@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { lotContext, needsCheck, parseLots, plan, suggestLotCandidates } from './engine'
 import { checkLots, type OcrLine } from './ocrcheck'
-import { answerEntry, exportOverdue, isDecided, makeLogEntry, mergeLog, shouldSpotCheck, sourceMetrics, toCsv, trialStats, type LogEntry } from './log'
+import { answerEntry, exportOverdue, isDecided, makeLogEntry, mergeLog, shouldSpotCheck, sourceMetrics, toCsv, trialStats, migrateTiers, type LogEntry } from './log'
 
 const line = (text: string, firstConf: number): OcrLine => {
   const [first, ...rest] = text.split(' ')
@@ -82,7 +82,7 @@ describe('exception-based feedback', () => {
   })
 
   it('"Wrong?" logs a correction; answering yes confirms', () => {
-    expect(makeLogEntry(p, {}, 'pallet')).toMatchObject({ status: 'corrected', actual: 'pallet' })
+    expect(makeLogEntry(p, {}, 'heavy')).toMatchObject({ status: 'corrected', actual: 'heavy' })
     expect(answerEntry(makeLogEntry(p, {}), p.tier)).toMatchObject({ status: 'confirmed', actual: p.tier })
   })
 
@@ -171,5 +171,36 @@ describe('trial stats', () => {
 
   it('is empty-safe', () => {
     expect(trialStats([])).toMatchObject({ since: null, pickups: 0, medianScanMs: null, avgFixes: null })
+  })
+})
+
+describe('flat cart log migration', () => {
+  const old = (predicted: string, actual: string | null, status: string) =>
+    ({ ts: '2026-12-01', predicted, actual, status, points: 12, note: '', lots: [] }) as unknown as LogEntry
+
+  it('moves old "flat" entries to pallet and keeps the original values', () => {
+    const { entries, changed } = migrateTiers([
+      old('flat', 'flat', 'confirmed'),
+      old('flat', 'pallet', 'corrected'),
+      old('ucart', 'flat', 'corrected'),
+      old('flat', null, 'unconfirmed'),
+    ])
+    expect(changed).toBe(true)
+    expect(entries.map(e => [e.predicted, e.actual, e.status])).toEqual([
+      ['pallet', 'pallet', 'confirmed'],
+      ['pallet', 'pallet', 'confirmed'], // flat suggested, pallet used: the same equipment now
+      ['ucart', 'pallet', 'corrected'],
+      ['pallet', null, 'unconfirmed'],
+    ])
+    expect(entries[0].migratedFrom).toEqual({ predicted: 'flat', actual: 'flat' })
+    expect(entries[2].note).toBe('was: suggested ucart, used flat')
+    expect(entries[3].note).toBe('was: suggested flat')
+  })
+
+  it('leaves current entries alone', () => {
+    const e = old('ucart', 'ucart', 'confirmed')
+    const r = migrateTiers([e])
+    expect(r.changed).toBe(false)
+    expect(r.entries[0]).toBe(e)
   })
 })

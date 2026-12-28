@@ -1,29 +1,30 @@
-// 3D view of a packed load (src/pack.ts): one or more pallets/carts side by side.
-// Lazy-loaded (three.js is big). Plain look: cardboard boxes with thin dark edges and the lot
-// number on top; an unfinished-wood pallet; a gray 5'9" person for scale. Long items that
-// overhang more than the limit get an amber edge. Drag to rotate; tap a box to name it.
+// 3D view of an order packed on the picker's equipment (src/pack.ts): a U-boat cart, or a pallet
+// on a manual / electric pallet jack, one unit per cart or pallet, side by side. Lazy-loaded
+// (three.js is big). Low-poly models built from boxes and cylinders, no model files. Cardboard
+// boxes with thin dark edges and the lot number on top; a gray 5'9" person for scale. Long items
+// that overhang more than the limit get an amber edge; boxes that can't be loaded sit in a red
+// row past the last unit. Drag to rotate; tap a box to name it. Layout shared with LoadIso.tsx.
 import { useLayoutEffect, useMemo, useRef } from 'react'
-import { BoxGeometry, EdgesGeometry, type LineSegments } from 'three'
+import { BoxGeometry, CanvasTexture, EdgesGeometry, Quaternion, RepeatWrapping, Vector3, type LineSegments } from 'three'
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Edges, Html, OrbitControls } from '@react-three/drei'
+import { JACK_PARTS, UCART_PARTS, type Equipment } from './equipment'
 import type { Box } from './fit'
+import { layoutScene, PERSON_IN, PERSON_R, type Placed } from './loadLayout'
 import type { PackedBox } from './pack'
 
 const S = 1 / 12        // inches -> scene units (feet)
-const UNIT_GAP = 24     // inches between pallets/carts shown side by side
-const PERSON_IN = 69    // 5'9"
-const PERSON_GAP = 12   // inches between the person and the first deck
 const CARDBOARD = ['#D8B88A', '#CDAE80', '#E2C79F']
 const WOOD = '#C9A46B', WOOD_EDGE = '#8A6A3B'
 const AMBER = '#C77700', RED = '#D70015'
+const STEEL = '#9A9DA1', STEEL_DARK = '#5F6266', WHEEL = '#E8590C', RUBBER = '#2B2B2E'
+const JACK_BLUE = '#1F5FBF', JACK_ORANGE = '#F08C00', JACK_BLACK = '#1E1E21'
 
 export interface Load3DProps {
-  deck: { l: number; w: number }
-  kind: 'pallet' | 'cart'
+  equip: Equipment
   units: number
   boxes: PackedBox[]
   unplaced: Box[]
-  longFlag: number
   label: (boxId: string) => string
   selected?: string | null
   lowConf?: Set<string>   // box ids whose size is a low-confidence guess: drawn with a dashed outline
@@ -32,8 +33,6 @@ export interface Load3DProps {
   height?: number
   description: string // read by screen readers in place of the picture
 }
-
-const DECK_H = { pallet: 5.5, cart: 2 }
 
 function FitCamera({ extent }: { extent: number }) {
   const { camera, size, invalidate } = useThree()
@@ -49,18 +48,43 @@ function FitCamera({ extent }: { extent: number }) {
 // x/y/z in inches (z up) -> scene position (y up)
 const pos = (x: number, y: number, z: number): [number, number, number] => [x * S, z * S, y * S]
 
-function Slab({ x, y, z, l, w, h, color, edge }: { x: number; y: number; z: number; l: number; w: number; h: number; color: string; edge: string }) {
+function Slab({ x, y, z, l, w, h, color, edge }: { x: number; y: number; z: number; l: number; w: number; h: number; color: string; edge?: string }) {
   return (
     <mesh position={pos(x + l / 2, y + w / 2, z + h / 2)}>
       <boxGeometry args={[l * S, h * S, w * S]} />
       <meshLambertMaterial color={color} />
-      <Edges color={edge} />
+      {edge && <Edges color={edge} />}
+    </mesh>
+  )
+}
+
+// A round bar between two points (inches).
+function Rod({ from, to, r, color }: { from: [number, number, number]; to: [number, number, number]; r: number; color: string }) {
+  const { mid, len, quat } = useMemo(() => {
+    const a = new Vector3(...pos(...from)), b = new Vector3(...pos(...to))
+    const d = b.clone().sub(a)
+    return { mid: a.clone().add(b).multiplyScalar(0.5), len: d.length(), quat: new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), d.normalize()) }
+  }, [from, to])
+  return (
+    <mesh position={mid} quaternion={quat}>
+      <cylinderGeometry args={[r * S, r * S, len, 10]} />
+      <meshLambertMaterial color={color} />
+    </mesh>
+  )
+}
+
+// A wheel rolling along x: axle along y.
+function Wheel({ x, y, d, t, color }: { x: number; y: number; d: number; t: number; color: string }) {
+  return (
+    <mesh position={pos(x, y, d / 2)} rotation={[Math.PI / 2, 0, 0]}>
+      <cylinderGeometry args={[(d / 2) * S, (d / 2) * S, t * S, 18]} />
+      <meshLambertMaterial color={color} />
     </mesh>
   )
 }
 
 // Standard 48x40 GMA pallet, 5.5 in tall: 3 bottom boards, 3 stringers along the 48 in side
-// (fork openings show on the 40 in ends), 7 top deck boards with gaps.
+// (fork openings on the 40 in ends), 7 top deck boards with gaps.
 function Pallet({ l, w }: { l: number; w: number }) {
   const board = 5.5, t = 0.75, stringerH = 4, stringerW = 1.5
   const topGap = (l - 7 * board) / 6
@@ -75,16 +99,106 @@ function Pallet({ l, w }: { l: number; w: number }) {
   )
 }
 
-function CartDeck({ l, w }: { l: number; w: number }) {
-  return <Slab x={0} y={0} z={0} l={l} w={w} h={DECK_H.cart} color="#D1D1D6" edge="#8E8E93" />
+// Raised diamond tread pattern, drawn once on a small canvas.
+function useDiamondPlate(l: number, w: number) {
+  return useMemo(() => {
+    const c = document.createElement('canvas')
+    c.width = c.height = 64
+    const g = c.getContext('2d')!
+    g.fillStyle = '#A7AAAE'; g.fillRect(0, 0, 64, 64)
+    g.strokeStyle = '#C9CCCF'; g.lineWidth = 3; g.lineCap = 'round'
+    for (const [x, y, dir] of [[16, 16, 1], [48, 48, 1], [48, 16, -1], [16, 48, -1]]) {
+      g.beginPath(); g.moveTo(x - 7, y + 7 * dir); g.lineTo(x + 7, y - 7 * dir); g.stroke()
+    }
+    const tex = new CanvasTexture(c)
+    tex.wrapS = tex.wrapT = RepeatWrapping
+    tex.repeat.set(l / 4, w / 4) // one tile per 4 in
+    return tex
+  }, [l, w])
 }
 
-function Person() {
-  const r = 7, head = 4.5, body = PERSON_IN - head * 2 - 1
+// Grey U-boat: diamond-plate deck, 2 big center wheels, 4 small casters, one tall loop handle at
+// the x = 0 end.
+function UBoat({ equip }: { equip: Equipment }) {
+  const { l, w, h } = equip.deck
+  const { handleH, wheelD, casterD, deckT } = UCART_PARTS
+  const plate = useDiamondPlate(l, w)
+  const top = h, under = h - deckT
+  const post = (y: number): [[number, number, number], [number, number, number]] => [[0.8, y, under], [0.8, y, top + handleH]]
   return (
-    <group position={pos(-PERSON_GAP - r, 0, 0)}>
+    <group>
+      <mesh position={pos(l / 2, w / 2, under + deckT / 2)}>
+        <boxGeometry args={[l * S, deckT * S, w * S]} />
+        <meshLambertMaterial attach="material-0" color={STEEL} />
+        <meshLambertMaterial attach="material-1" color={STEEL} />
+        <meshLambertMaterial attach="material-2" map={plate} />
+        <meshLambertMaterial attach="material-3" color={STEEL} />
+        <meshLambertMaterial attach="material-4" color={STEEL} />
+        <meshLambertMaterial attach="material-5" color={STEEL} />
+        <Edges color={STEEL_DARK} />
+      </mesh>
+      {/* frame under the deck */}
+      <Slab x={2} y={1} z={under - 2} l={l - 4} w={2} h={2} color={STEEL_DARK} />
+      <Slab x={2} y={w - 3} z={under - 2} l={l - 4} w={2} h={2} color={STEEL_DARK} />
+      {/* two center wheels and four casters */}
+      {[2, w - 2].map(y => <Wheel key={`w${y}`} x={l / 2} y={y} d={wheelD} t={2} color={WHEEL} />)}
+      {[[5, 4], [5, w - 4], [l - 5, 4], [l - 5, w - 4]].map(([x, y]) => (
+        <group key={`c${x}${y}`}>
+          <Slab x={x - 1.2} y={y - 1.2} z={casterD} l={2.4} w={2.4} h={under - 2 - casterD} color={STEEL_DARK} />
+          <Wheel x={x} y={y} d={casterD} t={1.5} color={RUBBER} />
+        </group>
+      ))}
+      {/* the one handle: a tall loop at the x = 0 end */}
+      {[1.5, w - 1.5].map(y => { const [a, b] = post(y); return <Rod key={`p${y}`} from={a} to={b} r={0.6} color={STEEL_DARK} /> })}
+      <Rod from={[0.8, 1.5, top + handleH]} to={[0.8, w - 1.5, top + handleH]} r={0.6} color={STEEL_DARK} />
+      <Rod from={[0.8, 1.5, top + handleH * 0.55]} to={[0.8, w - 1.5, top + handleH * 0.55]} r={0.45} color={STEEL_DARK} />
+    </group>
+  )
+}
+
+// Pallet jack forks (under the pallet, through its fork openings) and head at the x = 0 end.
+function Jack({ equip }: { equip: Equipment }) {
+  const { w } = equip.deck
+  const { forkL, forkW, forkBladeW, forkT } = JACK_PARTS
+  const electric = equip.id === 'heavy'
+  const cy = w / 2
+  const blades = [cy - forkW / 2, cy + forkW / 2 - forkBladeW]
+  const head = electric ? { l: 18, w: 26, h: 34 } : { l: 10, w: 14, h: 12 }
+  const hx = -head.l - 1
+  return (
+    <group>
+      {blades.map(y => <Slab key={`f${y}`} x={-1} y={y} z={1.2} l={forkL + 1} w={forkBladeW} h={forkT} color={electric ? JACK_BLACK : JACK_BLUE} edge="#111" />)}
+      {electric ? (
+        <>
+          <Slab x={hx} y={cy - head.w / 2} z={2} l={head.l} w={head.w} h={head.h * 0.55} color={JACK_BLACK} edge="#000" />
+          <Slab x={hx} y={cy - head.w / 2} z={2 + head.h * 0.55} l={head.l} w={head.w} h={head.h * 0.45} color={JACK_ORANGE} edge="#7A4600" />
+          <Wheel x={hx + head.l / 2} y={cy} d={9} t={4} color={RUBBER} />
+          {/* tiller with a T grip */}
+          <Rod from={[hx + head.l / 2, cy, 2 + head.h]} to={[hx - 10, cy, 50]} r={1} color={JACK_BLACK} />
+          <Rod from={[hx - 10, cy - 7, 50]} to={[hx - 10, cy + 7, 50]} r={1.3} color={JACK_ORANGE} />
+        </>
+      ) : (
+        <>
+          <Slab x={hx} y={cy - head.w / 2} z={3} l={head.l} w={head.w} h={head.h} color={JACK_BLUE} edge="#0E2F66" />
+          <Wheel x={hx + head.l / 2} y={cy} d={7} t={3} color={RUBBER} />
+          {/* long handle with a loop grip */}
+          <Rod from={[hx + head.l / 2, cy, 3 + head.h]} to={[hx - 14, cy, 44]} r={0.8} color={JACK_BLACK} />
+          <Rod from={[hx - 14, cy - 4, 44]} to={[hx - 16, cy - 4, 50]} r={0.6} color={JACK_BLACK} />
+          <Rod from={[hx - 14, cy + 4, 44]} to={[hx - 16, cy + 4, 50]} r={0.6} color={JACK_BLACK} />
+          <Rod from={[hx - 16, cy - 4, 50]} to={[hx - 16, cy + 4, 50]} r={0.6} color={JACK_BLACK} />
+          <Rod from={[hx - 14, cy - 4, 44]} to={[hx - 14, cy + 4, 44]} r={0.6} color={JACK_BLACK} />
+        </>
+      )}
+    </group>
+  )
+}
+
+function Person({ x, y }: { x: number; y: number }) {
+  const head = 4.5, body = PERSON_IN - head * 2 - 1
+  return (
+    <group position={pos(x, y, 0)}>
       <mesh position={pos(0, 0, body / 2)}>
-        <capsuleGeometry args={[r * S, (body - 2 * r) * S, 4, 12]} />
+        <capsuleGeometry args={[PERSON_R * S, (body - 2 * PERSON_R) * S, 4, 12]} />
         <meshLambertMaterial color="#B4B4BA" />
       </mesh>
       <mesh position={pos(0, 0, PERSON_IN - head)}>
@@ -107,9 +221,8 @@ function DashedEdges({ l, w, h, color }: { l: number; w: number; h: number; colo
   )
 }
 
-function BoxMesh({ b, base, color, edge, label, onSelect, selected, showLabel = true, dashed = false }: {
-  b: { id: string; x: number; y: number; z: number; l: number; w: number; h: number }
-  base: number; color: string; edge: string; label: string
+function BoxMesh({ b, color, edge, label, onSelect, selected, showLabel = true, dashed = false }: {
+  b: Placed; color: string; edge: string; label: string
   onSelect?: (id: string | null) => void; selected: boolean; showLabel?: boolean; dashed?: boolean
 }) {
   const click = (e: ThreeEvent<MouseEvent>) => {
@@ -118,7 +231,7 @@ function BoxMesh({ b, base, color, edge, label, onSelect, selected, showLabel = 
     onSelect?.(selected ? null : b.id)
   }
   return (
-    <mesh position={pos(b.x + b.l / 2, b.y + b.w / 2, base + b.z + b.h / 2)} onClick={click}>
+    <mesh position={pos(b.x + b.l / 2, b.y + b.w / 2, b.z + b.h / 2)} onClick={click}>
       <boxGeometry args={[b.l * S - 0.015, b.h * S - 0.015, b.w * S - 0.015]} />
       <meshLambertMaterial color={selected ? '#F3E3C8' : color} transparent={dashed} opacity={dashed ? 0.75 : 1} />
       {dashed && !selected ? <DashedEdges l={b.l} w={b.w} h={b.h} color={edge} /> : <Edges color={selected ? '#000000' : edge} />}
@@ -130,29 +243,10 @@ function BoxMesh({ b, base, color, edge, label, onSelect, selected, showLabel = 
 }
 
 export default function Load3D(props: Load3DProps) {
-  const { deck, kind, units, boxes, unplaced, longFlag, label, selected, onSelect, lowConf, person = true, height = 260, description } = props
-  const base = DECK_H[kind]
-  const pitch = deck.w + UNIT_GAP // units sit side by side along y
-
-  // Boxes that can't be loaded at all sit in a row past the last unit, outlined in red.
-  const outside = useMemo(() => {
-    let x = 0
-    return unplaced.map(b => { const p = { id: b.id, x, y: units * pitch, z: 0, l: b.l, w: b.w, h: b.h }; x += b.l + 4; return p })
-  }, [unplaced, units, pitch])
-
-  // Only boxes with nothing on top get a lot label (the label sits on the top face);
-  // covered boxes can still be tapped to see their lot.
-  const covered = useMemo(() => {
-    const ov = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 0.5
-    return new Set(boxes.filter(b => boxes.some(o => o !== b && o.unit === b.unit && Math.abs(o.z - (b.z + b.h)) < 0.6
-      && ov(b.x, b.x + b.l, o.x, o.x + o.l) && ov(b.y, b.y + b.w, o.y, o.y + o.w))).map(b => b.id))
-  }, [boxes])
-
-  const minX = Math.min(person ? -PERSON_GAP - 14 : 0, ...boxes.map(b => b.x))
-  const maxX = Math.max(deck.l, ...boxes.map(b => b.x + b.l), ...outside.map(p => p.x + p.l))
-  const maxY = Math.max(units * pitch - UNIT_GAP, ...boxes.map(b => b.unit * pitch + b.y + b.w), ...outside.map(p => p.y + p.w))
-  const minY = Math.min(0, ...boxes.map(b => b.y))
-  const maxZ = Math.max(person ? PERSON_IN : 0, ...boxes.map(b => base + b.z + b.h), ...outside.map(p => p.h))
+  const { equip, units, boxes, unplaced, label, selected, onSelect, lowConf, person = true, height = 280, description } = props
+  const scene = useMemo(() => layoutScene(equip, units, boxes, unplaced, person), [equip, units, boxes, unplaced, person])
+  const packed = useMemo(() => new Map(boxes.map(b => [b.id, b])), [boxes])
+  const { minX, maxX, minY, maxY, maxZ } = scene.bounds
   const spanX = maxX - minX, spanY = maxY - minY
   const extent = Math.hypot(spanX, spanY, maxZ) * S
 
@@ -164,18 +258,21 @@ export default function Load3D(props: Load3DProps) {
         <ambientLight intensity={1.5} />
         <directionalLight position={[4, 10, 6]} intensity={1.3} />
         <group position={pos(-(minX + spanX / 2), -(minY + spanY / 2), -maxZ / 2)}>
-          {person && <group position={pos(0, deck.w / 2, 0)}><Person /></group>}
+          {person && <Person x={scene.person.x} y={scene.person.y} />}
           {Array.from({ length: Math.max(1, units) }, (_, u) => (
-            <group key={u} position={pos(0, u * pitch, 0)}>
-              {kind === 'pallet' ? <Pallet l={deck.l} w={deck.w} /> : <CartDeck l={deck.l} w={deck.w} />}
-              {boxes.filter(b => b.unit === u).map((b, i) => (
-                <BoxMesh key={b.id} b={b} base={base} label={label(b.id)} onSelect={onSelect} selected={selected === b.id} showLabel={!covered.has(b.id)} dashed={!!lowConf?.has(b.id)}
-                  color={CARDBOARD[i % CARDBOARD.length]} edge={b.long && b.overhang > longFlag ? AMBER : '#5A4630'} />
-              ))}
+            <group key={u} position={pos(0, u * scene.pitch, 0)}>
+              {equip.pallet ? <><Pallet l={equip.deck.l} w={equip.deck.w} /><Jack equip={equip} /></> : <UBoat equip={equip} />}
             </group>
           ))}
-          {outside.map(p => (
-            <BoxMesh key={p.id} b={p} base={0} label={label(p.id)} onSelect={onSelect} selected={selected === p.id} color="#FFFFFF" edge={RED} />
+          {scene.boxes.map((b, i) => {
+            const pb = packed.get(b.id)!
+            return (
+              <BoxMesh key={b.id} b={b} label={label(b.id)} onSelect={onSelect} selected={selected === b.id} showLabel={!scene.covered.has(b.id)} dashed={!!lowConf?.has(b.id)}
+                color={CARDBOARD[i % CARDBOARD.length]} edge={pb.long && pb.overhang > equip.longFlag ? AMBER : '#5A4630'} />
+            )
+          })}
+          {scene.outside.map(p => (
+            <BoxMesh key={p.id} b={p} label={label(p.id)} onSelect={onSelect} selected={selected === p.id} color="#FFFFFF" edge={RED} />
           ))}
         </group>
         <OrbitControls enableZoom={false} enablePan={false} maxPolarAngle={Math.PI / 2.1} target={[0, 0, 0]} />

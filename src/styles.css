@@ -298,3 +298,15 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
 .trial-label { font-size: 15px; font-weight: 600; color: var(--secondary); }
 .trial-value { font-size: 44px; font-weight: 700; line-height: 1.1; margin: 6px 0 4px; font-variant-numeric: tabular-nums; }
 .trial-sub { font-size: 13px; color: var(--secondary); }
+
+/* ---------- equipment picker + 2D load view ---------- */
+.segmented { display: flex; background: var(--fill); border-radius: 9px; padding: 2px; margin: 4px 0 10px; }
+.segmented button {
+  flex: 1; min-width: 0; padding: 7px 4px; border: 0; border-radius: 7px; background: transparent;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.segmented button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+.load-overflow { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: #FFE5E7; color: var(--destructive); font-size: 15px; font-weight: 600; }
+.load-iso { display: block; width: 100%; border-radius: 10px; background: #FAFAFC; }
+.iso-label { font-size: 9px; font-weight: 700; fill: #1C1C1E; paint-order: stroke; stroke: #fff; stroke-width: 2.5px; cursor: pointer; }
+.iso-label.bad { fill: var(--destructive); }

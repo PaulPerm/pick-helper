@@ -2,7 +2,7 @@
 
 Phone web app for picking orders at the Rockey Auctions warehouse. The picker scans a printed
 pick sheet; the app reads the lot numbers and titles, sizes each lot, and recommends what to
-bring: **By hand / U-cart / Flat cart / Pallet**, with a pick list in walking order and a 3D
+bring: **By hand / U-boat cart / Pallet + jack / Electric jack**, with a pick list in walking order and a 3D
 preview of how the load stacks on a pallet.
 
 Vite + React 18 + TypeScript, Vitest. Deployed on Vercel from `main`. OCR runs on the phone
@@ -62,14 +62,23 @@ exclusions), bumped up by dimensions in the title (`dimsInches`), else a default
 `plan()` picks the tier, first match wins (all numbers in `RULES`):
 
 1. No items → By hand
-2. Any XL → Pallet
-3. 3+ L items → Pallet
-4. Total ≥ 22 pts → Pallet
-5. Any L, or total ≥ 12 pts → Flat cart
-6. All S and total ≤ 2 pts → By hand
-7. Otherwise → U-cart
+2. A skid lot that weighs ≥ 1500 lb or is tile / flooring / laminate / vinyl plank / stone /
+   pavers / concrete / mortar / grout / underlayment, or ≥ 2000 lb in total → **Electric jack**
+3. All S and total ≤ 2 pts → By hand
+4. Any XL or skid lot → **Pallet + jack**
+5. The order doesn't pack on ONE U-boat (packer: deck, stack height, 1200 lb) → Pallet + jack
+6. Sizes are keyword guesses (not all confident catalog sizes) and total > 11 pts or any L →
+   Pallet + jack (with confident catalog sizes the packer decides alone)
+7. Otherwise → **U-boat cart**
 
-Pallet count ≈ ceil(points / 40). A confident catalog size (≥ 0.6) replaces the keyword size,
+Weights: catalog weight, else a weight in the title, else a guess per size (`RULES.weightLb`); a
+skid of heavy material with no weight counts as 1500 lb. Equipment sizes and limits (U-boat deck
+48×18 at 8 in, handle at one end, 4 in side overhang, 48 in stack, 1200 lb; pallet 48×40 on a
+manual jack, 60 in, 2500 lb; electric jack 4500 lb) are in `src/equipment.ts`, all marked
+`TODO MEASURE`. The plan packs the order on the chosen equipment (`plan().load`); the pallet
+count comes from the packer.
+
+Pallet count falls back to ceil(points / 40) when an order is too big to pack in full. A confident catalog size (≥ 0.6) replaces the keyword size,
 except for `s`/`os` lots. A size the picker sets by hand beats both.
 
 ## Data flow
@@ -90,10 +99,14 @@ camera ─► scan ─► parse ─► catalog snap ─► size ─► pack ─�
    nearest catalog lot whose title matches, and ignores lots that aren't in the catalog. Catalogs live in
    IndexedDB on the phone (`src/catalog.ts`), downloaded once per auction, so it works offline.
 4. **Size**: `sizeLot` + `plan` (above), with catalog sizes from `enrichedFor`.
-5. **Pack**: `src/pack.ts` `packLoad` packs pallets in layers (48×40 GMA pallet, 3 in overhang, 60 in
-   stack, 70% support, long items centered and flagged if they overhang > 6 in). Box sizes come from
+5. **Pack**: `src/pack.ts` `packLoad` packs the chosen equipment's deck in layers (per-side
+   overhang, max stack, weight limit, 70% support; on pallets long items are centered and flagged
+   if they overhang > 6 in; nothing overhangs a U-boat's handle end). Box sizes come from
    `src/fit.ts` `boxesFor` (catalog dims when confident, else estimated from the title).
-   `src/Load3D.tsx` renders it (lazy three.js; low-confidence boxes get dashed edges).
+   `src/Load3D.tsx` renders it on the equipment (lazy three.js; low-confidence boxes dashed);
+   `src/LoadIso.tsx` draws the same scene as a 2D isometric SVG while three.js loads or when the
+   phone has no WebGL. Shared layout: `src/loadLayout.ts`. A segmented control previews the order
+   on another piece of equipment, with a red "Doesn't fit" when it overflows.
 
 `src/App.tsx` wires the tabs (Scan, Stats, Log). `src/log.ts` records each pickup: suggested vs
 actual equipment, lots with size source, `scanMs` (camera open → first result; restarted when the
@@ -141,8 +154,10 @@ All env vars are listed in `.env.example`.
   (`sharp` resize).
 - **HiBid fetch is a stub** (`api/_lib/hibid.ts` throws). It stays off until there is permission and a real request shape.
 - **Real catalog descriptions** have not been tested; the sample catalog has titles and model numbers only.
-- **Cart deck sizes** in `src/fit.ts` `DECKS` (U-cart 48×18, flat 48×24) are guesses, not
-  measured.
+- **Equipment sizes and limits** in `src/equipment.ts` are placeholders (`TODO MEASURE`), as are
+  the weight guesses in `RULES.weightLb`.
+- **Load view models** (U-boat, manual and electric jack in `src/Load3D.tsx`, 2D fallback in
+  `src/LoadIso.tsx`) were checked only in headless Chrome, not on a phone.
 - **Multi-page PDF scan bug repro** is blocked until there's a PDF; auto-capture on a real
   multi-page sheet hasn't been verified.
 - **Not started:**

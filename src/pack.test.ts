@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { parseLots, RULES } from './engine'
+import { parseLots, plan } from './engine'
+import { EQUIPMENT } from './equipment'
 import { boxesFor } from './fit'
 import { packLoad, PALLET, type PackedBox } from './pack'
 
@@ -49,7 +50,7 @@ describe('pallet packing', () => {
   it('nothing floats: every box is on the deck or >= 70% supported', () => {
     for (const b of r.boxes) {
       if (b.z === 0) continue
-      expect(support(b, r.boxes), `${b.id} floats`).toBeGreaterThanOrEqual(RULES.pallet.support * b.l * b.w - 0.01)
+      expect(support(b, r.boxes), `${b.id} floats`).toBeGreaterThanOrEqual(PALLET.support * b.l * b.w - 0.01)
     }
   })
 
@@ -63,16 +64,16 @@ describe('pallet packing', () => {
   })
 
   it('no box passes the overhang limit unless it is a long item, and long overhang is flagged', () => {
-    for (const b of r.boxes) if (!b.long) expect(b.overhang).toBeLessThanOrEqual(PALLET.overhang)
+    for (const b of r.boxes) if (!b.long) expect(b.overhang).toBeLessThanOrEqual(PALLET.overhang.x0)
     const frame = r.boxes.find(b => b.id === '1242')!
     expect(frame.long).toBe(true)
-    expect(frame.l).toBeGreaterThan(PALLET.l) // lies lengthwise along the 48 in side
-    expect(r.maxLongOverhang).toBeGreaterThan(RULES.pallet.longFlag)
+    expect(frame.l).toBeGreaterThan(PALLET.deck.l) // lies lengthwise along the 48 in side
+    expect(r.maxLongOverhang).toBeGreaterThan(PALLET.longFlag)
     expect(r.note).toMatch(/^long items overhang \d+ in$/)
   })
 
   it('stays under the max stack height and puts the biggest boxes at the bottom', () => {
-    for (const b of r.boxes) expect(b.z + b.h).toBeLessThanOrEqual(RULES.pallet.maxStack)
+    for (const b of r.boxes) expect(b.z + b.h).toBeLessThanOrEqual(PALLET.maxStack)
     const bottom = r.boxes.filter(b => b.z === 0).map(b => b.l * b.w)
     const upper = r.boxes.filter(b => b.z > 0).map(b => b.l * b.w)
     if (upper.length) expect(Math.max(...bottom)).toBeGreaterThanOrEqual(Math.max(...upper))
@@ -80,5 +81,69 @@ describe('pallet packing', () => {
 
   it('a small order fits on one pallet', () => {
     expect(packLoad(boxesFor(parseLots('1t Clip Light\n170t Circular Saw')).boxes).units).toBe(1)
+  })
+})
+
+// Three small items (3 points, so not "by hand").
+const SMALL3 = '1t Clip Light\n170t DEWALT Circular Saw\n64pp Eclipse Blackout Eyeshade'
+
+describe('equipment tiers', () => {
+  it('the big test order goes on pallets (3 of them), not a U-boat', () => {
+    const p = plan(parseLots(BIG_ORDER))
+    expect(p.tier).toBe('pallet')
+    expect(p.pallets).toBe(3)
+    expect(p.load?.units).toBe(3)
+  })
+
+  it('a skid of tile needs the electric jack', () => {
+    expect(plan(parseLots('1782s Skid Lot of Porcelain Floor Tile')).tier).toBe('heavy')
+    expect(plan(parseLots('1790os Skid of Vinyl Plank Flooring')).tier).toBe('heavy')
+  })
+
+  it('a heavy skid by weight, or a heavy order overall, needs the electric jack', () => {
+    const lots = parseLots('1782s Skid Lot of Assorted Hardware')
+    expect(plan(lots).tier).toBe('pallet')
+    expect(plan(lots, {}, { [lots[0].id]: { size: 'XL', confidence: 0.9, source: 'package', weightLb: 1600 } }).tier).toBe('heavy')
+    const many = parseLots(Array.from({ length: 9 }, (_, i) => `${1700 + i}s Skid Lot of Blinds`).join('\n'))
+    expect(plan(many).weightLb).toBeGreaterThanOrEqual(2000)
+    expect(plan(many).tier).toBe('heavy')
+  })
+
+  it('a skid of blinds is a pallet, not the electric jack', () => {
+    expect(plan(parseLots('1782s Skid Lot of Faux Wood Blinds')).tier).toBe('pallet')
+  })
+
+  it('3 small boxes go on a U-boat; 2 small items go by hand', () => {
+    expect(plan(parseLots(SMALL3)).tier).toBe('ucart')
+    expect(plan(parseLots('1t Clip Light\n64pp Eclipse Blackout Eyeshade')).tier).toBe('hand')
+  })
+
+  it('U-boat packing: nothing overhangs the handle end, sides overhang at most 4 in, weight limit splits the load', () => {
+    const u = EQUIPMENT.ucart
+    const r = packLoad(boxesFor(parseLots(SMALL3)).boxes, u)
+    expect(r.units).toBe(1)
+    for (const b of r.boxes) {
+      expect(b.x).toBeGreaterThanOrEqual(0)
+      expect(b.x + b.l).toBeLessThanOrEqual(u.deck.l + u.overhang.x1)
+      expect(b.y).toBeGreaterThanOrEqual(-u.overhang.y0)
+      expect(b.y + b.w).toBeLessThanOrEqual(u.deck.w + u.overhang.y1)
+      expect(b.z + b.h).toBeLessThanOrEqual(u.maxStack)
+    }
+    const heavy = [1, 2].map(i => ({ id: `w${i}`, title: 'Anvil', l: 12, w: 12, h: 12, weightLb: 700, source: 'listing' as const }))
+    expect(packLoad(heavy, u).units).toBe(2) // 1400 lb > 1200
+    expect(packLoad(heavy, EQUIPMENT.pallet).units).toBe(1)
+  })
+
+  it('a long door frame does not fit a U-boat (handle end), so the order goes on a pallet', () => {
+    const p = plan(parseLots('1242 1500 Series Pocket Door Frame 24-36 x 80 in.'))
+    expect(p.tier).toBe('pallet')
+    expect(packLoad(p.boxes, EQUIPMENT.ucart).unplaced).toEqual([p.boxes[0].id])
+  })
+
+  it('confident catalog sizes: the packer decides, not points', () => {
+    const lots = parseLots('1076 GE Microwave\n1077 GE Microwave\n1078 GE Microwave\n1079 GE Microwave\n1080 GE Microwave\n1081 GE Microwave')
+    const cat = Object.fromEntries(lots.map(l => [l.id, { size: 'L' as const, confidence: 0.95, source: 'package', dims: { l: 22, w: 18, h: 14 }, weightLb: 30 }]))
+    expect(plan(lots).tier).toBe('pallet')          // keyword guesses: 6 x M = 12 pts > 11
+    expect(plan(lots, {}, cat).tier).toBe('ucart')  // real boxes: they pack on one U-boat
   })
 })

@@ -1,13 +1,21 @@
 // One vocabulary for the whole app. Use these labels everywhere; never hard-code tier or size names.
 import type { Size, Tier } from './engine'
 
-export const TIERS: Tier[] = ['hand', 'ucart', 'flat', 'pallet']
+export const TIERS: Tier[] = ['hand', 'ucart', 'pallet', 'heavy']
 
 export const TIER_LABEL: Record<Tier, string> = {
   hand: 'By hand',
-  ucart: 'U-cart',
-  flat: 'Flat cart',
-  pallet: 'Pallet',
+  ucart: 'U-boat cart',
+  pallet: 'Pallet + jack',
+  heavy: 'Electric jack',
+}
+
+// Short names for the equipment picker in the load view.
+export const TIER_SHORT: Record<Tier, string> = {
+  hand: 'Hand',
+  ucart: 'U-boat',
+  pallet: 'Pallet jack',
+  heavy: 'Electric jack',
 }
 
 export const SIZES: Size[] = ['S', 'M', 'L', 'XL']
@@ -22,9 +30,9 @@ export const SIZE_LABEL: Record<Size, string> = {
 
 export const SIZE_DESC: Record<Size, string> = {
   S: 'Small — carry by hand',
-  M: 'Medium — fits a U-cart',
-  L: 'Large — needs a flat cart',
-  XL: 'Skid — needs a pallet',
+  M: 'Medium — fits a U-boat cart',
+  L: 'Large — may need a pallet',
+  XL: 'Skid — needs a pallet jack',
 }
 
 // Suffix chips on the manual entry keypad ('' = no suffix, inside floor).

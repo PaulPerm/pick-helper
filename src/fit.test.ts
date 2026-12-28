@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { parseLots } from './engine'
-import { boxesFor, DECKS, estimateBox, pack, packOnDeck, smallestVehicleThatFits, VEHICLES, type Placement, type Vehicle } from './fit'
+import { boxesFor, estimateBox, pack, smallestVehicleThatFits, VEHICLES, type Placement, type Vehicle } from './fit'
+import { EQUIPMENT } from './equipment'
+import { packLoad } from './pack'
 
 const boxes = (s: string) => parseLots(s).map(estimateBox)
 const vehicle = (id: string) => VEHICLES.find(v => v.id === id)!
@@ -84,18 +86,9 @@ describe('equipment decks (load preview)', () => {
     expect(boxesFor(parseLots('170t Saw\n20\n171t Saw\n20\n172t Saw\n20\n173t Saw\n20'), 50).boxes).toHaveLength(50)
   })
 
-  it('the 9 ft tree order fits a flat cart deck (with overhang), inside deck ± overhang', () => {
-    const d = DECKS.flat
-    const r = packOnDeck(boxesFor(parseLots(TREE_ORDER)).boxes, d)
-    expect(r.fits).toBe(true)
-    for (const p of r.placements) {
-      expect(p.x).toBeGreaterThanOrEqual(-d.overhang); expect(p.y).toBeGreaterThanOrEqual(-d.overhang)
-      expect(p.x + p.l).toBeLessThanOrEqual(d.l + d.overhang); expect(p.y + p.w).toBeLessThanOrEqual(d.w + d.overhang)
-      expect(p.z + p.h).toBeLessThanOrEqual(d.h)
-    }
-  })
-
-  it('pallet deck is 40x48', () => {
-    expect([DECKS.pallet.l, DECKS.pallet.w].sort()).toEqual([40, 48])
+  it('the 9 ft tree order packs on one pallet', () => {
+    const r = packLoad(boxesFor(parseLots(TREE_ORDER)).boxes, EQUIPMENT.pallet)
+    expect(r.unplaced).toEqual([])
+    expect(r.units).toBe(1)
   })
 })

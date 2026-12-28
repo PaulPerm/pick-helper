@@ -16,6 +16,7 @@ export interface LogEntry {
   scanMs?: number       // camera open -> first result screen; missing when lots were typed/pasted
   fixes?: number        // lots the picker had to edit, confirm, add, delete or resize
   retrip?: boolean      // "Had to go back for different equipment?" (missing = not answered)
+  migratedFrom?: { predicted: string; actual: string | null } // tiers before a vocabulary change
   lots: {
     lot: string; auction?: string; qty?: number; size: Size; guessed: boolean; corrected: boolean; title: string
     est?: Size      // size the app estimated (differs from size when the picker corrected it)
@@ -53,8 +54,8 @@ export async function loadLog(): Promise<LogEntry[]> {
   const legacy = readLegacy()
   try {
     const stored = (await get<LogEntry[]>(IDB_KEY)) ?? []
-    const all = mergeLog(stored, legacy)
-    if (legacy.length) {
+    const { entries: all, changed } = migrateTiers(mergeLog(stored, legacy))
+    if (legacy.length || changed) {
       await set(IDB_KEY, all)
       try { localStorage.removeItem(LEGACY_KEY) } catch { /* blocked */ } // only after the write succeeded
     }
@@ -62,8 +63,25 @@ export async function loadLog(): Promise<LogEntry[]> {
     return all
   } catch {
     idbOk = false // private mode / IndexedDB blocked: stay on localStorage
-    return legacy
+    return migrateTiers(legacy).entries
   }
+}
+
+// The warehouse has no flat carts: entries that suggested or used one become "pallet" (pallet +
+// jack). The original values stay in migratedFrom and in the note.
+export function migrateTiers(entries: LogEntry[]): { entries: LogEntry[]; changed: boolean } {
+  let changed = false
+  const out = entries.map(e => {
+    const was = { predicted: e.predicted as string, actual: e.actual as string | null }
+    if (was.predicted !== 'flat' && was.actual !== 'flat') return e
+    changed = true
+    const predicted: Tier = was.predicted === 'flat' ? 'pallet' : e.predicted
+    const actual: Tier | null = was.actual === 'flat' ? 'pallet' : e.actual
+    const status: LogStatus | undefined = isDecided(e) && actual ? (actual === predicted ? 'confirmed' : 'corrected') : e.status
+    const note = [e.note, `was: suggested ${was.predicted}${was.actual ? `, used ${was.actual}` : ''}`].filter(Boolean).join(' · ')
+    return { ...e, predicted, actual, status, note, migratedFrom: e.migratedFrom ?? was }
+  })
+  return { entries: out, changed }
 }
 
 export async function saveLog(entries: LogEntry[]): Promise<void> {

@@ -175,19 +175,7 @@ export function pack(boxes: Box[], v: Vehicle): PackResult {
 
 const short = (t: string) => (t.length > 40 ? t.slice(0, 39) + '…' : t) || 'no title'
 
-// ---------- picker equipment decks ----------
-
-export interface Deck extends Vehicle {
-  overhang: number // inches a load may stick out past each edge of the deck
-}
-
-// APPROXIMATE deck sizes for the picker's equipment (l x w, h = practical stack limit).
-// Measure the real carts and adjust these.
-export const DECKS: Record<'ucart' | 'flat' | 'pallet', Deck> = {
-  ucart: { id: 'ucart', label: 'U-cart deck', l: 48, w: 18, h: 60, openTop: true, overhang: 6 },
-  flat: { id: 'flat', label: 'Flat cart deck', l: 48, w: 24, h: 60, openTop: true, overhang: 6 },
-  pallet: { id: 'pallet', label: '40×48 pallet', l: 48, w: 40, h: 72, openTop: true, overhang: 3 },
-}
+// Picker equipment (U-boat cart, pallet jacks) lives in src/equipment.ts.
 
 export const MAX_PREVIEW_BOXES = 60
 
@@ -209,14 +197,6 @@ export function boxesFor(lots: Lot[], max = MAX_PREVIEW_BOXES, catalogDims?: Cat
     }
   }
   return { boxes, lot }
-}
-
-// Pack onto a deck, letting the load overhang each edge by deck.overhang.
-// Placement coordinates are relative to the deck corner, so x/y may be slightly negative.
-export function packOnDeck(boxes: Box[], deck: Deck): PackResult {
-  const o = deck.overhang
-  const r = pack(boxes, { ...deck, l: deck.l + 2 * o, w: deck.w + 2 * o })
-  return { ...r, placements: r.placements.map(p => ({ ...p, x: p.x - o, y: p.y - o })) }
 }
 
 // Smallest vehicle (by cargo volume) that fits everything, or null if none does.

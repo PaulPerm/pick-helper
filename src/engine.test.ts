@@ -29,7 +29,8 @@ describe('ground truth orders', () => {
   const rows = parseCsv(readFileSync('data/ground_truth.csv', 'utf8'))
   const orders = new Map<string, { actual: string; lines: string[] }>()
   for (const r of rows) {
-    const o = orders.get(r.order_id) ?? { actual: r.equipment, lines: [] }
+    // The warehouse has no flat carts any more: orders that used one now go on a pallet + jack.
+    const o = orders.get(r.order_id) ?? { actual: r.equipment === 'flat' ? 'pallet' : r.equipment, lines: [] }
     o.lines.push(`${r.lot.replace('?', '')} ${r.title}`)
     orders.set(r.order_id, o)
   }
