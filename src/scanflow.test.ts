@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { lotContext, needsCheck, parseLots, plan, suggestLotCandidates } from './engine'
 import { checkLots, type OcrLine } from './ocrcheck'
-import { answerEntry, exportOverdue, isDecided, makeLogEntry, mergeLog, shouldSpotCheck, sourceMetrics, toCsv } from './log'
+import { answerEntry, exportOverdue, isDecided, makeLogEntry, mergeLog, shouldSpotCheck, sourceMetrics, toCsv, trialStats, type LogEntry } from './log'
 
 const line = (text: string, firstConf: number): OcrLine => {
   const [first, ...rest] = text.split(' ')
@@ -149,5 +149,27 @@ describe('log storage helpers', () => {
     expect(exportOverdue(log, '2026-12-14T00:00:00Z', now)).toBeNull()     // 6 days ago
     expect(exportOverdue(log, '2026-12-10T00:00:00Z', now)).toBe(10)       // 10 days, new entries since
     expect(exportOverdue(log, '2026-12-16T00:00:00Z', now + 30 * DAY)).toBeNull() // nothing new since
+  })
+})
+
+describe('trial stats', () => {
+  const lot = (src?: string) => ({ lot: '1', size: 'M' as const, guessed: false, corrected: false, title: '', src })
+  const e = (ts: string, x: Partial<LogEntry>): LogEntry => ({ ts, predicted: 'flat', actual: null, status: 'unconfirmed', points: 0, note: '', lots: [], ...x })
+
+  it('summarises pickups, accuracy, re-trips, scan time, fixes and size sources', () => {
+    const s = trialStats([
+      e('2026-12-03', { actual: 'flat', status: 'confirmed', scanMs: 9000, fixes: 1, retrip: false, lots: [lot('package'), lot('keyword')] }),
+      e('2026-12-01', { actual: 'pallet', status: 'corrected', scanMs: 3000, fixes: 0, retrip: true, lots: [lot()] }),
+      e('2026-12-02', { scanMs: 5000, fixes: 2, lots: [lot('title'), lot('vision')] }),
+      e('2026-12-04', { fixes: 3 }), // typed: no scan time
+    ])
+    expect(s).toMatchObject({
+      since: '2026-12-01', pickups: 4, decided: 2, correct: 1, retripAnswered: 2, retrips: 1,
+      scanned: 3, medianScanMs: 5000, fixesLogged: 4, avgFixes: 1.5, lots: 5, catalogLots: 3, keywordLots: 2,
+    })
+  })
+
+  it('is empty-safe', () => {
+    expect(trialStats([])).toMatchObject({ since: null, pickups: 0, medianScanMs: null, avgFixes: null })
   })
 })

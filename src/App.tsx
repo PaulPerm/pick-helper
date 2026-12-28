@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type TouchEvent }
 import { parseLots, plan, RULES, SUFFIX_ZONE, ZONE_LABEL, type CatalogSize, type Lot, type Size, type Tier } from './engine'
 import {
   answerEntry, exportOverdue, isDecided, loadLastExport, loadLog, loadSpotCheck, makeLogEntry, mergeLog, saveLastExport,
-  saveLog, saveSpotCheck, sourceMetrics,
+  saveLog, saveSpotCheck, sourceMetrics, trialStats,
   shouldSpotCheck, statusOf, toCsv, type LogEntry,
 } from './log'
 import { checkLots, type LotCheck } from './ocrcheck'
@@ -24,7 +24,7 @@ import { packLoad, PALLET, type DeckSpec } from './pack'
 // three.js is large: only load it when someone opens "Show load".
 const Load3D = lazy(() => import('./Load3D'))
 
-type Tab = 'scan' | 'log'
+type Tab = 'scan' | 'stats' | 'log'
 type Screen = 'idle' | 'entry' | 'result'
 type Modal =
   | { kind: 'edit'; id: string }
@@ -85,6 +85,13 @@ const CameraIcon = ({ size = 26 }: { size?: number }) => (
   <svg viewBox="0 0 28 24" width={size} height={size} aria-hidden="true">
     <path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h3l2-3h7l2 3h3A2.5 2.5 0 0 1 25 8.5v10a2.5 2.5 0 0 1-2.5 2.5h-17A2.5 2.5 0 0 1 3 18.5z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
     <circle cx="14" cy="13.5" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+  </svg>
+)
+const ChartIcon = () => (
+  <svg viewBox="0 0 28 24" width="26" height="26" aria-hidden="true">
+    {[[5, 13], [12, 7], [19, 10]].map(([x, y]) => (
+      <rect key={x} x={x} y={y} width="4.5" height={20 - y} rx="1" fill="none" stroke="currentColor" strokeWidth="1.8" />
+    ))}
   </svg>
 )
 const ListIcon = () => (
@@ -652,6 +659,35 @@ export default function App() {
     </div>
   )
 
+  const ts = useMemo(() => trialStats(log), [log])
+  const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : '—')
+  const tiles: { label: string; value: string; sub: string }[] = [
+    { label: 'Pickups logged', value: String(ts.pickups), sub: ts.since ? `since ${day(ts.since)}` : 'none yet' },
+    { label: 'Equipment correct', value: pct(ts.correct, ts.decided), sub: `${ts.correct} of ${ts.decided} confirmed` },
+    { label: 'Re-trips', value: String(ts.retrips), sub: `of ${ts.retripAnswered} answered` },
+    { label: 'Median scan', value: ts.medianScanMs === null ? '—' : `${(ts.medianScanMs / 1000).toFixed(1)} s`, sub: `${plural(ts.scanned, 'scan')}` },
+    { label: 'Fixes per pickup', value: ts.avgFixes === null ? '—' : ts.avgFixes.toFixed(1), sub: `average of ${plural(ts.fixesLogged, 'pickup')}` },
+    { label: 'Sized from catalog', value: pct(ts.catalogLots, ts.lots), sub: `keywords ${pct(ts.keywordLots, ts.lots)} · ${plural(ts.lots, 'lot')}` },
+  ]
+  const statsScreen = (
+    <>
+      <h1 className="large-title">Trial Stats</h1>
+      <div className="trial-grid">
+        {tiles.map(t => (
+          <div key={t.label} className="trial-tile">
+            <div className="trial-label">{t.label}</div>
+            <div className="trial-value">{t.value}</div>
+            <div className="trial-sub">{t.sub}</div>
+          </div>
+        ))}
+      </div>
+      <div className="group-footer">
+        Equipment correct counts only pickups you confirmed (Wrong? or the spot check). Scan time runs from the camera
+        opening to the first result. As of {day(new Date().toISOString())}, {time(new Date().toISOString())}.
+      </div>
+    </>
+  )
+
   const logScreen = (
     <>
       <h1 className="large-title">Log</h1>
@@ -870,6 +906,7 @@ export default function App() {
       {modalView}
       <main className={onResult ? 'with-bar' : ''}>
         {tab === 'log' ? logScreen
+          : tab === 'stats' ? statsScreen
           : screen === 'result' && hasLots ? result
           : screen === 'entry' ? entry
           : idle}
@@ -879,6 +916,10 @@ export default function App() {
         <button className={tab === 'scan' ? 'active' : ''} onClick={() => { setTab('scan'); window.scrollTo(0, 0) }} aria-current={tab === 'scan' ? 'page' : undefined}>
           <CameraIcon />
           <span>Scan</span>
+        </button>
+        <button className={tab === 'stats' ? 'active' : ''} onClick={() => { setTab('stats'); window.scrollTo(0, 0) }} aria-current={tab === 'stats' ? 'page' : undefined}>
+          <ChartIcon />
+          <span>Stats</span>
         </button>
         <button className={tab === 'log' ? 'active' : ''} onClick={() => { setTab('log'); window.scrollTo(0, 0) }} aria-current={tab === 'log' ? 'page' : undefined}>
           <ListIcon />

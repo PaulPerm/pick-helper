@@ -182,3 +182,51 @@ export function sourceMetrics(entries: LogEntry[]): SourceMetric[] {
     .map(([src, m]) => ({ src, lots: m.n, share: m.n / total, meanConf: m.confN ? m.confSum / m.confN : null, correctionRate: m.corrected / m.n }))
     .sort((a, b) => b.lots - a.lots)
 }
+
+// ---- field-trial summary (Stats tab) ----
+
+export interface TrialStats {
+  since: string | null       // first logged pickup
+  pickups: number
+  decided: number            // pickups where the picker said what they used
+  correct: number            // ... and it was the suggested equipment
+  retripAnswered: number
+  retrips: number
+  scanned: number            // pickups with a scan time
+  medianScanMs: number | null
+  fixesLogged: number        // pickups with a fix count
+  avgFixes: number | null
+  lots: number
+  catalogLots: number        // sized from the auction catalog (any source but title keywords)
+  keywordLots: number
+}
+
+const median = (xs: number[]) => {
+  if (!xs.length) return null
+  const s = [...xs].sort((a, b) => a - b), m = s.length >> 1
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
+}
+
+export function trialStats(entries: LogEntry[]): TrialStats {
+  const decided = entries.filter(isDecided)
+  const answered = entries.filter(e => typeof e.retrip === 'boolean')
+  const scans = entries.map(e => e.scanMs).filter((n): n is number => typeof n === 'number')
+  const fixes = entries.map(e => e.fixes).filter((n): n is number => typeof n === 'number')
+  const lots = entries.flatMap(e => e.lots)
+  const keywordLots = lots.filter(l => (l.src ?? 'keyword') === 'keyword').length
+  return {
+    since: entries.length ? entries.reduce((a, e) => (e.ts < a ? e.ts : a), entries[0].ts) : null,
+    pickups: entries.length,
+    decided: decided.length,
+    correct: decided.filter(e => e.actual === e.predicted).length,
+    retripAnswered: answered.length,
+    retrips: answered.filter(e => e.retrip).length,
+    scanned: scans.length,
+    medianScanMs: median(scans),
+    fixesLogged: fixes.length,
+    avgFixes: fixes.length ? fixes.reduce((a, b) => a + b, 0) / fixes.length : null,
+    lots: lots.length,
+    catalogLots: lots.length - keywordLots,
+    keywordLots,
+  }
+}

@@ -291,3 +291,10 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
 .split-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .box-label.long { color: #9A5B00; border-color: #C77700; }
 .field.inline { padding: 0; flex: 1; min-width: 0; }
+
+/* ---------- trial stats ---------- */
+.trial-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 16px; }
+.trial-tile { background: var(--card); border-radius: 12px; padding: 16px; min-width: 0; }
+.trial-label { font-size: 15px; font-weight: 600; color: var(--secondary); }
+.trial-value { font-size: 44px; font-weight: 700; line-height: 1.1; margin: 6px 0 4px; font-variant-numeric: tabular-nums; }
+.trial-sub { font-size: 13px; color: var(--secondary); }
