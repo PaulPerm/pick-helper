@@ -10,8 +10,9 @@ Vite + React 18 + TypeScript, Vitest. Deployed on Vercel from `main`. OCR runs o
 
 ## Rules (always)
 
-- **Privacy: never store, log, upload or commit customer names, emails, phones or addresses.**
-  Pick sheets contain buyer details; only lot numbers, titles, qty and auction header lines are
+- **Privacy: never store, log, upload or commit customer names, emails, phones or addresses.
+  The GitHub repo is public**, so anything committed (fixtures, test data, screenshots, logs,
+  CSV exports) is visible to anyone. Pick sheets contain buyer details; only lot numbers, titles, qty and auction header lines are
   kept (`src/columns.ts` drops everything else above the header row). Photos are never stored or
   uploaded. Catalog data (lot, title, description, image URL) is the only thing sent to the server.
 - API keys live only in Vercel env vars, never in client code or git (`.env*` is ignored).
