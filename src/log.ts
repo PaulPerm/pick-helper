@@ -14,6 +14,7 @@ export interface LogEntry {
   note: string
   scanMs?: number       // camera open -> first result screen; missing when lots were typed/pasted
   fixes?: number        // lots the picker had to edit, confirm, add, delete or resize
+  retrip?: boolean      // "Had to go back for different equipment?" (missing = not answered)
   lots: {
     lot: string; auction?: string; qty?: number; size: Size; guessed: boolean; corrected: boolean; title: string
     est?: Size      // size the app estimated (differs from size when the picker corrected it)
@@ -93,13 +94,13 @@ const esc = (v: string | number | boolean) => {
 // One row per lot so it lines up with data/ground_truth.csv.
 // `match` is blank for unconfirmed pickups: they are neither right nor wrong.
 export function toCsv(entries: LogEntry[]): string {
-  const head = ['order_ts', 'status', 'predicted', 'actual', 'match', 'points', 'auction', 'lot', 'qty', 'size', 'est_size', 'size_source', 'size_conf', 'guessed', 'corrected', 'title', 'note', 'scan_ms', 'fixes']
+  const head = ['order_ts', 'status', 'predicted', 'actual', 'match', 'points', 'auction', 'lot', 'qty', 'size', 'est_size', 'size_source', 'size_conf', 'guessed', 'corrected', 'title', 'note', 'scan_ms', 'fixes', 'retrip']
   const rows = entries.flatMap(e => {
     const decided = isDecided(e)
     return e.lots.map(l => [
       e.ts, statusOf(e), e.predicted, e.actual ?? '', decided ? e.predicted === e.actual : '', e.points,
       l.auction ?? '', l.lot, l.qty ?? 1, l.size, l.est ?? l.size, l.src ?? '', l.conf ?? '', l.guessed, l.corrected, l.title, e.note,
-      e.scanMs ?? '', e.fixes ?? '',
+      e.scanMs ?? '', e.fixes ?? '', e.retrip ?? '',
     ])
   })
   return [head, ...rows].map(r => r.map(esc).join(',')).join('\n')

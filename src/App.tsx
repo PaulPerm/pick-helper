@@ -120,6 +120,8 @@ export default function App() {
   useEffect(() => { loadCatalogs().then(setCatalogs) }, [])
   const catalogIndex = useMemo(() => indexCatalogs(Object.values(catalogs)), [catalogs])
   const [spot, setSpot] = useState<string | null>(loadSpotCheck)
+  // After every logged pickup: one tap for "Had to go back for different equipment?"
+  const [retripFor, setRetripFor] = useState<string | null>(null)
   const [spotStep, setSpotStep] = useState<'ask' | 'other'>('ask')
   const [modal, setModal] = useState<Modal | null>(null)
   const [scanMsg, setScanMsg] = useState('')
@@ -183,7 +185,8 @@ export default function App() {
   const pickedLot = picked3d && load ? load.lotById[load.lot[picked3d]] : undefined
   const onResult = !scanning && tab === 'scan' && screen === 'result' && hasLots
   const spotEntry = spot ? log.find(e => e.ts === spot && statusOf(e) === 'unconfirmed') : undefined
-  const spotShowing = scanning && !!spotEntry
+  const retripEntry = retripFor ? log.find(e => e.ts === retripFor) : undefined
+  const spotShowing = scanning && !!spotEntry && !retripEntry
 
   const go = (s: Screen) => { setScreen(s); window.scrollTo(0, 0) }
 
@@ -246,7 +249,7 @@ export default function App() {
 
   const scan = useLiveScan({
     camera: scanning || onResult,
-    reading: (scanning && !spotShowing) || (onResult && !stripPaused && !modal),
+    reading: (scanning && !spotShowing && !retripEntry) || (onResult && !stripPaused && !modal),
     onCapture,
   })
 
@@ -320,6 +323,7 @@ export default function App() {
       const e = makeLogEntry(p, overrides, correction, '', { scanMs: scanMs.current, fixes: fixed.size })
       const next = [...log, e]
       setLog(next); saveLog(next)
+      setRetripFor(e.ts)
       if (!correction && shouldSpotCheck()) { setSpot(e.ts); saveSpotCheck(e.ts); setSpotStep('ask') }
     }
     clearPickup()
@@ -335,6 +339,14 @@ export default function App() {
       setLog(next); saveLog(next)
     }
     setSpot(null); saveSpotCheck(null); setSpotStep('ask')
+  }
+
+  const answerRetrip = (v: boolean) => {
+    if (retripEntry) {
+      const next = log.map(e => (e.ts === retripEntry.ts ? { ...e, retrip: v } : e))
+      setLog(next); saveLog(next)
+    }
+    setRetripFor(null)
   }
 
   const closeScanner = () => {
@@ -807,13 +819,28 @@ export default function App() {
     </div>
   )
 
+  const retripSheet = retripEntry && (
+    <div className="modal">
+      <div className="sheet" role="dialog" aria-modal="true">
+        <div className="sheet-grabber" />
+        <h2 className="sheet-title">Had to go back for different equipment?</h2>
+        <p className="sheet-body secondary">Last pickup: {lotList(retripEntry)}</p>
+        <div className="sheet-row">
+          <button className="btn secondary" onClick={() => answerRetrip(true)}>Yes</button>
+          <button className="btn primary" onClick={() => answerRetrip(false)}>No</button>
+        </div>
+      </div>
+    </div>
+  )
+
   return (
     <>
       {scanning && (
         <Scanner scan={scan} message={scanMsg} onClose={closeScanner} onType={typeInstead}>
-          {spotSheet}
+          {retripSheet || spotSheet}
         </Scanner>
       )}
+      {!scanning && retripSheet}
       {modalView}
       <main className={onResult ? 'with-bar' : ''}>
         {tab === 'log' ? logScreen

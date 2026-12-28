@@ -120,3 +120,14 @@ describe('field-trial timing', () => {
     expect(e.fixes).toBe(0)
   })
 })
+
+describe('re-trip answer', () => {
+  it('exports yes/no, blank when not answered', () => {
+    const p = plan(parseLots('22r Chrome Shelving'))
+    const e = makeLogEntry(p, {})
+    const col = (x: typeof e) => { const [h, r] = toCsv([x]).split('\n').map(l => l.split(',')); return r[h.indexOf('retrip')] }
+    expect(col(e)).toBe('')
+    expect(col({ ...e, retrip: true })).toBe('true')
+    expect(col({ ...e, retrip: false })).toBe('false')
+  })
+})
