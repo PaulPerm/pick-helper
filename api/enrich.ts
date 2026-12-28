@@ -9,7 +9,7 @@ import { fuseLot, isConfident, textEstimates } from './_lib/enrich.js'
 import { auctionIdOf, flag, json, requireAdmin } from './_lib/http.js'
 import { kvGet, kvSet } from './_lib/kv.js'
 import { specLookup } from './_lib/spec.js'
-import { getVision, loadCatalog, saveEnriched, setVision } from './_lib/store.js'
+import { getVisionMany, loadCatalog, saveEnriched, setVision } from './_lib/store.js'
 import { batchRequest, collectBatch, submitBatch } from './_lib/vision.js'
 
 export const maxDuration = 60
@@ -29,6 +29,7 @@ export async function POST(req: Request) {
   const enriched: Record<string, EnrichedLot> = {}
   const needVision: { lot: typeof cat.lots[number]; photos: boolean }[] = []
   let specCalls = 0
+  const cached = await getVisionMany(id, cat.lots.map(l => l.lot)) // one round trip per 500 lots
   for (const lot of cat.lots) {
     const x = textEstimates(lot)
     const sources: SourceEstimate[] = [...x.estimates]
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
       const s = await specLookup(x.model, x.upc, lot.title)
       if (s) sources.push(s)
     }
-    const v = await getVision(id, lot.lot)
+    const v = cached.get(lot.lot)
     if (v) sources.push(v)
     if (x.weightLb !== undefined && !sources.some(s => s.weightLb !== undefined)) sources.push({ kind: 'title', weightLb: x.weightLb, confidence: 0.5 })
     const e = fuseLot(lot, sources)

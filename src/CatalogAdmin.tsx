@@ -25,7 +25,7 @@ export default function CatalogAdmin() {
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0]
     e.target.value = ''
-    if (f) run('Uploading', () => uploadCsv(id, f, token))
+    if (f) run('Uploading', () => uploadCsv(id, f, token, (done, of) => { if (of > 1) setMsg(`Uploading part ${done + 1} of ${of}…`) }))
   }
 
   const ready = id.length >= 3 && token.length > 0 && !busy

@@ -3,3 +3,9 @@ dist
 .DS_Store
 .env
 .env.local
+
+# Full auction catalogs pulled for testing (scripts/pull-hibid.mjs): not committed
+data/catalogs/
+# tesseract language data cached by the OCR benchmarks / self-hosted OCR files (copied at build)
+*.traineddata
+public/tesseract/

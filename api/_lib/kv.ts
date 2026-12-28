@@ -25,6 +25,16 @@ export async function kvSet(key: string, value: unknown, ttlSeconds?: number): P
   else await cmd('SET', key, JSON.stringify(value))
 }
 
+// Several keys in one round trip (missing keys come back as null).
+export async function kvMGet<T>(keys: string[]): Promise<(T | null)[]> {
+  if (!keys.length) return []
+  const vals = await cmd<(string | null)[]>('MGET', ...keys)
+  return vals.map(v => (v ? (JSON.parse(v) as T) : null))
+}
+
+export const kvExists = (...keys: string[]) => cmd<number>('EXISTS', ...keys)
+export const kvDel = (...keys: string[]) => (keys.length ? cmd<number>('DEL', ...keys) : Promise.resolve(0))
+
 export const kvPing = () => cmd<string>('PING')
 
 // All keys matching a pattern (SCAN, so it never blocks Redis). Fine for a few hundred keys.

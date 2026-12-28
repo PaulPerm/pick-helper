@@ -4,9 +4,9 @@
 //
 // Note: fit.ts imports this module and this module imports fit.ts. That is safe because neither
 // uses the other's exports while loading, only inside functions.
-import { EQUIPMENT, type EquipId } from './equipment'
-import { boxesFor, FIT, type Box } from './fit'
-import { packLoad, type LoadPack } from './pack'
+import { EQUIPMENT, type EquipId } from './equipment.js'
+import { boxesFor, FIT, type Box } from './fit.js'
+import { packLoad, type LoadPack } from './pack.js'
 
 export type Size = 'S' | 'M' | 'L' | 'XL'
 // hand = by hand, ucart = U-boat cart, pallet = pallet + manual jack, heavy = electric jack.

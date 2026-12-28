@@ -140,8 +140,16 @@ taps "Prepare auction":
   - Claude Message Batches estimate (`api/_lib/vision.ts`, `VISION_ENABLED`)
   - `src/enrich/fuse.ts`, which combines the results into one size with a confidence score
 - Storage: Upstash Redis REST (`api/_lib/kv.ts`, either `KV_*` or `UPSTASH_REDIS_REST_*` vars).
+  Catalogs are stored in 500-lot chunks (`api/_lib/store.ts`) so no Redis value or request gets
+  big; Catalog tools parses the CSV in the browser and uploads it in 500-lot JSON parts (Vercel
+  limits a request body to ~4.5 MB). The phone download carries only the first 200 characters of
+  each description.
+- `scripts/pull-hibid.mjs <hibidAuctionId> <auctionNumber>`: one-time pull of a public HiBid
+  catalog (lot number, title, description only; 1 request/s) into
+  `data/catalogs/catalog-<n>.csv` for Catalog tools. `data/catalogs/` is git-ignored.
 - Admin auth: `x-admin-token` header must equal `ADMIN_TOKEN`.
-- Server-reachable imports use explicit `.js` extensions (ESM on Vercel).
+- Server-reachable imports use explicit `.js` extensions (ESM on Vercel). `tsconfig.api.json`
+  uses NodeNext resolution, so `npm run build` fails on a missing extension.
 
 All env vars are listed in `.env.example`.
 
@@ -161,6 +169,8 @@ All env vars are listed in `.env.example`.
   existing localStorage log, and the persistent-storage request (checked only in headless Chrome).
 - **Paid stages have never been run:** spec lookup (SerpApi) and the Claude batch with photos
   (`sharp` resize).
+- **`scripts/pull-hibid.mjs` has only been tested offline** (cleaning + CSV round trip); the first
+  real pull is yours.
 - **HiBid fetch is a stub** (`api/_lib/hibid.ts` throws). It stays off until there is permission and a real request shape.
 - **Real catalog descriptions** have not been tested; the sample catalog has titles and model numbers only.
 - **Equipment sizes and limits** in `src/equipment.ts` are placeholders (`TODO MEASURE`), as are

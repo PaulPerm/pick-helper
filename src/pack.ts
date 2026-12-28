@@ -7,8 +7,8 @@
 // (shovels, rakes, door frames, tread kits, or anything longer than the deck) lie lengthwise,
 // and may overhang more than the normal limit (flagged), on decks that allow it: centered on a
 // pallet; on a U-boat pushed against the handle (no overhang there) and out over the open end.
-import { EQUIPMENT, TIP_RATIO, type Equipment } from './equipment'
-import type { Box } from './fit'
+import { EQUIPMENT, TIP_RATIO, type Equipment } from './equipment.js'
+import type { Box } from './fit.js'
 
 export type DeckSpec = Equipment
 export const PALLET: DeckSpec = EQUIPMENT.pallet
