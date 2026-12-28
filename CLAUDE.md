@@ -95,8 +95,13 @@ camera ─► scan ─► parse ─► catalog snap ─► size ─► pack ─�
    `src/fit.ts` `boxesFor` (catalog dims when confident, else estimated from the title).
    `src/Load3D.tsx` renders it (lazy three.js; low-confidence boxes get dashed edges).
 
-`src/App.tsx` wires the screens (Pickup, Result, Bring, Log). `src/log.ts` records outcomes and
-size sources for CSV export.
+`src/App.tsx` wires the tabs (Scan, Stats, Log). `src/log.ts` records each pickup: suggested vs
+actual equipment, lots with size source, `scanMs` (camera open → first result; restarted when the
+app returns to the foreground), `fixes` (lots edited / confirmed / added / deleted / resized) and
+`retrip` (the Yes/No asked after every New Pickup). The log lives in IndexedDB (`log:v1`; old
+localStorage entries are migrated on load) because Safari can wipe localStorage after 7 days.
+Pickup and Log show an Export CSV reminder when the last export is over 7 days old. The Stats tab
+(`trialStats`) summarises the field trial.
 
 ### Catalog enrichment (server, optional)
 
@@ -104,6 +109,8 @@ Admin uploads a catalog CSV (lot, title, description, image) under Log → Catal
 taps "Prepare auction":
 
 - `api/catalog.ts`: GET is public (the phone downloads a catalog); POST uploads a CSV (admin).
+- `api/health.ts`: GET reports Redis ok, whether `ADMIN_TOKEN` is set (yes/no, never the value)
+  and which catalogs are stored. Public.
 - `api/enrich.ts`: POST prepares an auction; GET collects a pending batch. It runs these stages:
   - free text extraction (`src/enrich/text.ts`: package dims .95, assembled + weight .75,
     assembled .7, title .6)
@@ -126,8 +133,10 @@ All env vars are listed in `.env.example`.
 
 ## Known untested / not done
 
-- **Catalog server has never run on real Vercel.** Upload, prepare and download are covered only
-  by `api/api.test.ts` with a fake KV store.
+- **Catalog server has never run on real Vercel.** Upload, prepare, download and health are covered
+  only by `api/api.test.ts` with a fake KV store (SCAN on real Upstash is untested).
+- **Trial logging is untested on a real iPhone:** scan timing, the IndexedDB migration from an
+  existing localStorage log, and the persistent-storage request (checked only in headless Chrome).
 - **Paid stages have never been run:** spec lookup (SerpApi) and the Claude batch with photos
   (`sharp` resize).
 - **HiBid fetch is a stub** (`api/_lib/hibid.ts` throws). It stays off until there is permission and a real request shape.

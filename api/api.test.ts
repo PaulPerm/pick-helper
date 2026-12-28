@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as catalog from './catalog'
 import * as enrich from './enrich'
+import * as health from './health'
 
 const store = new Map<string, string>()
 beforeEach(() => {
@@ -16,6 +17,12 @@ beforeEach(() => {
     if (url !== 'https://kv.test') throw new Error(`unexpected network call to ${url}`)
     const [cmd, key, value] = JSON.parse(init.body) as string[]
     let result: unknown = null
+    if (cmd === 'PING') result = 'PONG'
+    if (cmd === 'SCAN') {
+      // Glob -> regex; only "*" is used by the app, and keys here are plain letters, digits and ":".
+      const pattern = new RegExp('^' + String(JSON.parse(init.body)[3]).split('*').join('.*') + '$')
+      result = ['0', [...store.keys()].filter(k => pattern.test(k))]
+    }
     if (cmd === 'GET') result = store.get(key) ?? null
     if (cmd === 'SET') { store.set(key, value); result = 'OK' }
     if (cmd === 'INCR') { const n = Number(store.get(key) ?? 0) + 1; store.set(key, String(n)); result = n }
@@ -60,5 +67,29 @@ describe('catalog + enrich functions', () => {
 
   it('404s for an auction with no catalog', async () => {
     expect((await catalog.GET(req('GET', '/api/catalog?auctionId=9999'))).status).toBe(404)
+  })
+})
+
+describe('health', () => {
+  it('reports redis, whether the admin token is set (never its value), and stored catalogs', async () => {
+    let body = await (await health.GET()).json()
+    expect(body).toEqual({ ok: true, redis: 'ok', adminTokenSet: true, catalogs: 0, auctions: [] })
+
+    await catalog.POST(req('POST', '/api/catalog?auctionId=1120', CSV, 'secret'))
+    await catalog.POST(req('POST', '/api/catalog?auctionId=1119', CSV, 'secret'))
+    body = await (await health.GET()).json()
+    expect(body).toMatchObject({ catalogs: 2, auctions: ['1119', '1120'] })
+    expect(JSON.stringify(body)).not.toContain('secret')
+
+    delete process.env.ADMIN_TOKEN
+    expect(await (await health.GET()).json()).toMatchObject({ ok: false, adminTokenSet: false })
+  })
+
+  it('says when Redis is not configured', async () => {
+    delete process.env.KV_REST_API_URL
+    delete process.env.UPSTASH_REDIS_REST_URL
+    const res = await health.GET()
+    expect(res.status).toBe(503)
+    expect(await res.json()).toMatchObject({ ok: false, redis: 'error', catalogs: null })
   })
 })

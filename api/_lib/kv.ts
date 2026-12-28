@@ -25,5 +25,20 @@ export async function kvSet(key: string, value: unknown, ttlSeconds?: number): P
   else await cmd('SET', key, JSON.stringify(value))
 }
 
+export const kvPing = () => cmd<string>('PING')
+
+// All keys matching a pattern (SCAN, so it never blocks Redis). Fine for a few hundred keys.
+export async function kvKeys(pattern: string): Promise<string[]> {
+  const out: string[] = []
+  let cursor = '0'
+  for (let i = 0; i < 100; i++) {
+    const [next, keys] = await cmd<[string, string[]]>('SCAN', cursor, 'MATCH', pattern, 'COUNT', 500)
+    out.push(...keys)
+    cursor = String(next)
+    if (cursor === '0') break
+  }
+  return [...new Set(out)]
+}
+
 export const kvIncr = (key: string) => cmd<number>('INCR', key)
 export const kvExpire = (key: string, seconds: number) => cmd('EXPIRE', key, seconds)
