@@ -28,7 +28,7 @@ export function fuse(lot: string, estimates: SourceEstimate[], keyword: { dims: 
   const withDims = estimates.filter(e => e.dims).sort((a, b) => b.confidence - a.confidence)
   const fallback: SourceEstimate = { kind: 'keyword', dims: keyword.dims, confidence: FUSE.keywordConfidence, evidence: ['size class from title keywords'] }
   const primary = withDims[0] ?? fallback
-  const flags: string[] = []
+  const flags: string[] = [...(primary.flags ?? [])]
   let confidence = primary.confidence
 
   for (const o of withDims.slice(1)) {

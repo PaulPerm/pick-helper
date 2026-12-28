@@ -7,6 +7,7 @@
 import { EQUIPMENT, type EquipId } from './equipment.js'
 import { boxesFor, FIT, type Box } from './fit.js'
 import { type LoadPack } from './pack.js'
+import { flatPack, knockdownKind } from './knockdown.js'
 import { comboUnits, HAND, primaryOf, searchCombos, type BoxRoles, type Combo, type ComboPack, type ComboSearch, type ComboUnit } from './combo.js'
 
 export type Size = 'S' | 'M' | 'L' | 'XL'
@@ -368,7 +369,14 @@ export function sizeLot(lot: Lot): SizedLot {
     if (m && !rule.not?.test(t)) { size = rule.size; reason = `"${m[0]}"`; break }
   }
 
-  const dims = dimsInches(lot.text)
+  // Knock-down products (shelving, RTA furniture) list their assembled size: size the flat box.
+  let dims = dimsInches(lot.text)
+  const kd = knockdownKind(lot.text)
+  if (kd === 'bulky') { dims = []; if (!size || RANK[size] < RANK.L) { size = 'L'; reason = `${reason ? reason + ' + ' : ''}ships bulky` } }
+  else if (kd && dims.length >= 2) {
+    const box = flatPack(kd, dims)
+    if (box) { dims = box; reason = `${reason ? reason + ' · ' : ''}flat-pack` }
+  }
   const dimSize = sizeFromDims(dims, LONG_THIN.test(t))
   const maxDimIn = dims.length ? Math.max(...dims) : undefined
   if (dimSize && (!size || RANK[dimSize] > RANK[size])) {

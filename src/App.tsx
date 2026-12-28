@@ -629,7 +629,8 @@ export default function App() {
                   : pickedLot
                   ? <><b>Lot {pickedLot.lot}</b> · {pickedLot.text || '(no title)'}{(() => {
                       const e = enrichedFor(pickedLot, catalogs)
-                      if (!e) return null
+                      const note = picked3d ? load.boxById.get(picked3d)?.note : undefined
+                      if (!e) return note ? <span className="secondary"><br />Box: {note}</span> : null
                       const top = e.sources[0]
                       return <span className="secondary"><br />Size from {SOURCE_LABEL[top.kind] ?? top.kind} ({Math.round(e.confidence * 100)}%)
                         {top.evidence?.length ? ` · ${top.evidence.slice(0, 2).join('; ')}` : ''}

@@ -1,6 +1,7 @@
 // Free, deterministic extraction from a lot's title + description (Home Depot style spec text).
 // Pure; used by the server enrichment and by tests.
 import { dimsInches } from '../engine.js'
+import { flatPack, KNOCKDOWN, knockdownEvidence, knockdownKind } from '../knockdown.js'
 import { sortDims, type Dims, type SourceEstimate } from './types.js'
 
 // Confidence by where the dims came from.
@@ -11,15 +12,9 @@ export const TEXT_CONFIDENCE = {
   title: 0.6,              // dims in the title only
 }
 
-// Assembled product dims -> boxed dims.
-export const BOXING = {
-  pad: 1.1, // a boxed product is ~10% bigger than assembled
-  // Categories that ship flat-packed: the box keeps the two largest sides (padded) and is thin.
-  flatpack: /\b(tables?|desks?|shelv(es|ing)|shelf|bookcases?|beds?|bed frames?|headboards?|dressers?|cabinets? kit|workbench(es)?|tv stands?)\b/i,
-  flatThicknessFactor: 0.2, // thickness = smallest side x this (x1.2 padding), within the limits below
-  flatThicknessMin: 3,
-  flatThicknessMax: 10,
-}
+// Assembled product dims -> boxed dims: ~10% bigger, unless it ships knocked down (shelving,
+// RTA furniture: see src/knockdown.ts).
+export const BOXING = { pad: 1.1 }
 
 export interface TextExtract {
   model?: string
@@ -64,11 +59,10 @@ function assembledDims(text: string): Dims | undefined {
   return sortDims(w, d, h)
 }
 
-export function boxFromAssembled(d: Dims, title: string): Dims {
-  if (BOXING.flatpack.test(title)) {
-    const t = Math.min(BOXING.flatThicknessMax, Math.max(BOXING.flatThicknessMin, d.h * BOXING.flatThicknessFactor * 1.2))
-    return round(sortDims(d.l * BOXING.pad, d.w * BOXING.pad, t))
-  }
+export function boxFromAssembled(d: Dims, title: string, description = ''): Dims {
+  const kd = knockdownKind(title, description)
+  const fp = kd && flatPack(kd, [d.l, d.w, d.h])
+  if (fp) return round(sortDims(...fp))
   return round(sortDims(d.l * BOXING.pad, d.w * BOXING.pad, d.h * BOXING.pad))
 }
 
@@ -80,9 +74,17 @@ const LONG_THIN_CROSS = 6
 // they are not trusted as a size.
 const MIN_TITLE_DIM = 12
 
-export function titleDims(title: string): { dims: Dims; why: string } | null {
+export function titleDims(title: string, description = ''): { dims: Dims; why: string; flags?: string[] } | null {
   const all = dimsInches(title)
   if (!all.length) return null
+  // Shelving / RTA furniture: the title size is assembled; convert to the flat-pack box.
+  const kd = knockdownKind(title, description)
+  if (kd === 'bulky') return null // grills, gazebos: no reliable box from the assembled size
+  if (kd && all.length >= 2) {
+    const listed = [...new Set(all)]
+    const fp = flatPack(kd, listed)!
+    return { dims: round(sortDims(...fp)), why: knockdownEvidence(listed, fp), flags: [KNOCKDOWN.flag] }
+  }
   if (LONG_THIN.test(title)) {
     return { dims: round(sortDims(all[0], LONG_THIN_CROSS, LONG_THIN_CROSS)), why: 'window size in title; ships in a long thin box' }
   }
@@ -107,15 +109,20 @@ export function extractText(title: string, description = ''): TextExtract {
   const pkg = packageDims(description) ?? packageDims(title)
   if (pkg) estimates.push({ kind: 'package', dims: pkg, weightLb, confidence: TEXT_CONFIDENCE.package, evidence: ['package size in listing'] })
   const asm = assembledDims(description)
+  const kd = knockdownKind(title, description)
   if (asm) {
+    const flat = !!kd && kd !== 'bulky'
+    const a = round(asm)
+    const box = boxFromAssembled(asm, title, description)
     estimates.push({
-      kind: 'assembled', dims: boxFromAssembled(asm, title), weightLb,
-      confidence: weightLb !== undefined ? TEXT_CONFIDENCE.assembledWithWeight : TEXT_CONFIDENCE.assembled,
-      evidence: [`assembled ${round(asm).l} x ${round(asm).w} x ${round(asm).h} in`, BOXING.flatpack.test(title) ? 'ships flat-packed' : 'boxed = assembled x1.1'],
+      kind: 'assembled', dims: box, weightLb,
+      confidence: flat ? KNOCKDOWN.confidence : weightLb !== undefined ? TEXT_CONFIDENCE.assembledWithWeight : TEXT_CONFIDENCE.assembled,
+      evidence: flat ? [knockdownEvidence([a.l, a.w, a.h], [box.l, box.w, box.h])] : [`assembled ${a.l} x ${a.w} x ${a.h} in`, 'boxed = assembled x1.1'],
+      ...(flat ? { flags: [KNOCKDOWN.flag] } : {}),
     })
   }
-  const title2 = titleDims(title)
-  if (title2) estimates.push({ kind: 'title', dims: title2.dims, weightLb, confidence: TEXT_CONFIDENCE.title, evidence: [title2.why] })
+  const title2 = titleDims(title, description)
+  if (title2) estimates.push({ kind: 'title', dims: title2.dims, weightLb, confidence: TEXT_CONFIDENCE.title, evidence: [title2.why], ...(title2.flags ? { flags: title2.flags } : {}) })
   estimates.sort((a, b) => b.confidence - a.confidence)
   const top = estimates[0]
   return {

@@ -1,6 +1,7 @@
 // "Will it fit?": estimate a box per lot and pack the boxes into a vehicle's cargo area.
 // Pure logic, no UI. All sizes are inches. Estimates are rough by design.
 import { dimsInches, sizeLot, type Lot, type Size } from './engine.js'
+import { flatPack, knockdownEvidence, knockdownKind } from './knockdown.js'
 
 // ---------- config ----------
 
@@ -77,6 +78,7 @@ export interface Box {
   upright?: boolean   // never tip: its tallest side stays up (fridge, washer, paint...)
   noTop?: boolean     // nothing may be stacked on it (a heavy skid of tile, stone...)
   bundle?: { count: number; lots: string[]; name: string } // several identical items packed as one
+  note?: string       // how the box was estimated, when not obvious (e.g. assembled dims converted)
 }
 
 // Real dims for a lot from the auction catalog (src/enrich), when known.
@@ -117,6 +119,14 @@ export function estimateBox(lot: Lot): Box {
     return { ...box([FIT.tread.l, FIT.tread.w, FIT.tread.h * count], 'rule'), long: true }
   }
   if (FIT.highBay.match.test(text) && !dims.length) return box(FIT.highBay.dims, 'rule')
+  // Shelving / racks / RTA furniture: the listed size is assembled; it ships flat.
+  const kd = knockdownKind(text)
+  if (kd === 'bulky') return { ...box(FIT.sizeClass.L, 'size-class'), note: 'ships bulky: generic large box' }
+  if (kd) {
+    const listed = dims.length >= 2 ? dims : def
+    const fp = flatPack(kd, listed)!
+    return { ...box(fp, dims.length >= 2 ? 'title' : 'rule'), note: knockdownEvidence(listed, fp) }
+  }
   if (FIT.longThin.match.test(text) && dims.length) {
     const c = FIT.longThin.cross
     return box([dims[0], c, c], 'title') // first listed dim is the width ("36x64", "54.5W x 64L")

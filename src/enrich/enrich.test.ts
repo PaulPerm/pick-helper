@@ -32,7 +32,7 @@ const FIXTURES: { title: string; description: string; expect: Record<string, unk
   {
     title: 'Chrome 3-Tier Steel Garage Wire Shelving Unit',
     description: 'Model E304567OH301LB. Assembled Width (in.) 36 Assembled Depth (in.) 14 Assembled Height (in.) 54. Product Weight (lb.) 19.5',
-    expect: { source: 'assembled', confidence: 0.75, flat: true },
+    expect: { source: 'assembled', confidence: 0.6, flat: true }, // shelving ships knocked down
   },
   {
     title: 'Dusk Cherry Stair Tread + Riser Kit (2-Pack)',

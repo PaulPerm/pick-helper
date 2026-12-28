@@ -18,6 +18,7 @@ export interface SourceEstimate {
   weightLb?: number
   confidence: number // 0..1
   evidence?: string[]
+  flags?: string[]   // e.g. "assembled dims converted"
   isLong?: boolean
   pieces?: number
   shipsAs?: string
