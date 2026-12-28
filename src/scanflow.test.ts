@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { lotContext, needsCheck, parseLots, plan, suggestLotCandidates } from './engine'
 import { checkLots, type OcrLine } from './ocrcheck'
-import { answerEntry, isDecided, makeLogEntry, shouldSpotCheck, sourceMetrics, toCsv } from './log'
+import { answerEntry, exportOverdue, isDecided, makeLogEntry, mergeLog, shouldSpotCheck, sourceMetrics, toCsv } from './log'
 
 const line = (text: string, firstConf: number): OcrLine => {
   const [first, ...rest] = text.split(' ')
@@ -129,5 +129,25 @@ describe('re-trip answer', () => {
     expect(col(e)).toBe('')
     expect(col({ ...e, retrip: true })).toBe('true')
     expect(col({ ...e, retrip: false })).toBe('false')
+  })
+})
+
+describe('log storage helpers', () => {
+  const entry = (ts: string) => ({ ts, predicted: 'hand' as const, actual: null, points: 1, note: '', lots: [] })
+  const DAY = 86_400_000
+
+  it('migrates old entries without duplicating any', () => {
+    const merged = mergeLog([entry('2026-12-02'), entry('2026-12-01')], [entry('2026-12-01'), entry('2026-11-30')])
+    expect(merged.map(e => e.ts)).toEqual(['2026-11-30', '2026-12-01', '2026-12-02'])
+  })
+
+  it('reminds to export after 7 days with new entries', () => {
+    const now = Date.parse('2026-12-20T12:00:00Z')
+    const log = [entry('2026-12-01T10:00:00Z'), entry('2026-12-15T10:00:00Z')]
+    expect(exportOverdue([], null, now)).toBeNull()
+    expect(exportOverdue(log, null, now)).toBe(19)                          // never exported
+    expect(exportOverdue(log, '2026-12-14T00:00:00Z', now)).toBeNull()     // 6 days ago
+    expect(exportOverdue(log, '2026-12-10T00:00:00Z', now)).toBe(10)       // 10 days, new entries since
+    expect(exportOverdue(log, '2026-12-16T00:00:00Z', now + 30 * DAY)).toBeNull() // nothing new since
   })
 })

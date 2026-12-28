@@ -1,3 +1,4 @@
+import { get, set } from 'idb-keyval'
 import type { Plan, Size, Tier } from './engine'
 
 // unconfirmed: nobody said whether the suggestion was right (never counted as a match)
@@ -26,15 +27,71 @@ export interface LogEntry {
 export const statusOf = (e: LogEntry): LogStatus => e.status ?? 'confirmed'
 export const isDecided = (e: LogEntry) => statusOf(e) !== 'unconfirmed' && e.actual !== null
 
-const KEY = 'pick-helper-log-v1'
+// The log lives in IndexedDB. Safari can wipe localStorage after 7 days of not using a site
+// unless it was added to the Home Screen; IndexedDB plus a persistent-storage request is safer.
+// localStorage is only read to migrate old entries, and used if IndexedDB is blocked.
+const LEGACY_KEY = 'pick-helper-log-v1'
+const IDB_KEY = 'log:v1'
+const EXPORT_KEY = 'log:lastExport'
 const SPOT_KEY = 'pick-helper-spotcheck-v1'
 
-export function loadLog(): LogEntry[] {
-  try { return JSON.parse(localStorage.getItem(KEY) || '[]') } catch { return [] }
+let idbOk = true
+
+function readLegacy(): LogEntry[] {
+  try { const v = JSON.parse(localStorage.getItem(LEGACY_KEY) || '[]'); return Array.isArray(v) ? v : [] } catch { return [] }
 }
 
-export function saveLog(entries: LogEntry[]) {
-  try { localStorage.setItem(KEY, JSON.stringify(entries)) } catch { /* storage full/blocked */ }
+// Entries from both stores, once each (keyed by timestamp), oldest first.
+export function mergeLog(a: LogEntry[], b: LogEntry[]): LogEntry[] {
+  const byTs = new Map<string, LogEntry>()
+  for (const e of [...a, ...b]) if (!byTs.has(e.ts)) byTs.set(e.ts, e)
+  return [...byTs.values()].sort((x, y) => x.ts.localeCompare(y.ts))
+}
+
+// Load the log, moving any old localStorage entries into IndexedDB first.
+export async function loadLog(): Promise<LogEntry[]> {
+  const legacy = readLegacy()
+  try {
+    const stored = (await get<LogEntry[]>(IDB_KEY)) ?? []
+    const all = mergeLog(stored, legacy)
+    if (legacy.length) {
+      await set(IDB_KEY, all)
+      try { localStorage.removeItem(LEGACY_KEY) } catch { /* blocked */ } // only after the write succeeded
+    }
+    navigator.storage?.persist?.().catch(() => {})
+    return all
+  } catch {
+    idbOk = false // private mode / IndexedDB blocked: stay on localStorage
+    return legacy
+  }
+}
+
+export async function saveLog(entries: LogEntry[]): Promise<void> {
+  if (idbOk) {
+    try { await set(IDB_KEY, entries); return } catch { idbOk = false }
+  }
+  try { localStorage.setItem(LEGACY_KEY, JSON.stringify(entries)) } catch { /* storage full/blocked */ }
+}
+
+// ---- export reminder ----
+
+export const EXPORT_EVERY_DAYS = 7
+
+export async function loadLastExport(): Promise<string | null> {
+  try { return (await get<string>(EXPORT_KEY)) ?? null } catch { return null }
+}
+export async function saveLastExport(ts: string): Promise<void> {
+  try { await set(EXPORT_KEY, ts) } catch { /* blocked */ }
+}
+
+// Days since the log was last exported (or, if never, since the oldest entry), when that is
+// over EXPORT_EVERY_DAYS and there are entries the export doesn't have yet. Otherwise null.
+export function exportOverdue(entries: LogEntry[], lastExport: string | null, now = Date.now()): number | null {
+  const since = lastExport ?? entries[0]?.ts
+  if (!since) return null
+  if (lastExport && !entries.some(e => e.ts > lastExport)) return null
+  const days = Math.floor((now - Date.parse(since)) / 86_400_000)
+  return days > EXPORT_EVERY_DAYS ? days : null
 }
 
 // Log a finished pickup. Without a correction it is "unconfirmed", never assumed correct.

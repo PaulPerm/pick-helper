@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
 import { parseLots, plan, RULES, SUFFIX_ZONE, ZONE_LABEL, type CatalogSize, type Lot, type Size, type Tier } from './engine'
 import {
-  answerEntry, isDecided, loadLog, loadSpotCheck, makeLogEntry, saveLog, saveSpotCheck, sourceMetrics,
+  answerEntry, exportOverdue, isDecided, loadLastExport, loadLog, loadSpotCheck, makeLogEntry, mergeLog, saveLastExport,
+  saveLog, saveSpotCheck, sourceMetrics,
   shouldSpotCheck, statusOf, toCsv, type LogEntry,
 } from './log'
 import { checkLots, type LotCheck } from './ocrcheck'
@@ -114,7 +115,16 @@ export default function App() {
   const [overrides, setOverrides] = useState<Record<string, Size>>({})
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [correction, setCorrection] = useState<Tier | null>(null)
-  const [log, setLog] = useState<LogEntry[]>(loadLog)
+  // The log loads from IndexedDB; it is saved on every change, but only after the load finished,
+  // so an early write can never replace the stored entries.
+  const [log, setLog] = useState<LogEntry[]>([])
+  const [logLoaded, setLogLoaded] = useState(false)
+  const [lastExport, setLastExport] = useState<string | null>(null)
+  useEffect(() => {
+    loadLog().then(stored => { setLog(prev => mergeLog(stored, prev)); setLogLoaded(true) })
+    loadLastExport().then(setLastExport)
+  }, [])
+  useEffect(() => { if (logLoaded) saveLog(log) }, [log, logLoaded])
   // Downloaded auction catalogs (IndexedDB), used to check scanned lots and size them.
   const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({})
   useEffect(() => { loadCatalogs().then(setCatalogs) }, [])
@@ -322,7 +332,7 @@ export default function App() {
     if (hasLots) {
       const e = makeLogEntry(p, overrides, correction, '', { scanMs: scanMs.current, fixes: fixed.size })
       const next = [...log, e]
-      setLog(next); saveLog(next)
+      setLog(next)
       setRetripFor(e.ts)
       if (!correction && shouldSpotCheck()) { setSpot(e.ts); saveSpotCheck(e.ts); setSpotStep('ask') }
     }
@@ -336,7 +346,7 @@ export default function App() {
   const answerSpot = (actual: Tier | null) => {
     if (spotEntry && actual) {
       const next = log.map(e => (e.ts === spotEntry.ts ? answerEntry(e, actual) : e))
-      setLog(next); saveLog(next)
+      setLog(next)
     }
     setSpot(null); saveSpotCheck(null); setSpotStep('ask')
   }
@@ -344,7 +354,7 @@ export default function App() {
   const answerRetrip = (v: boolean) => {
     if (retripEntry) {
       const next = log.map(e => (e.ts === retripEntry.ts ? { ...e, retrip: v } : e))
-      setLog(next); saveLog(next)
+      setLog(next)
     }
     setRetripFor(null)
   }
@@ -361,12 +371,26 @@ export default function App() {
     const name = `pick-log-${new Date().toISOString().slice(0, 10)}.csv`
     const file = new File([csv], name, { type: 'text/csv' })
     // Phone share sheet if available, else download.
+    const done = () => { const ts = new Date().toISOString(); setLastExport(ts); saveLastExport(ts) }
     if (navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: name }); return } catch { /* cancelled */ }
+      try { await navigator.share({ files: [file], title: name }); done(); return } catch { /* cancelled */ }
     }
     const a = document.createElement('a')
     a.href = URL.createObjectURL(file); a.download = name; a.click()
+    done()
   }
+  const overdueDays = exportOverdue(log, lastExport)
+  const exportReminder = overdueDays !== null && (
+    <div className="group spaced">
+      <button className="cell tappable" onClick={exportCsv}>
+        <div className="cell-body">
+          <div className="link-text">Export CSV</div>
+          <div className="sub">{lastExport ? `Last export ${overdueDays} days ago.` : `Never exported; first pickup ${overdueDays} days ago.`} Save a copy off this phone.</div>
+        </div>
+        <span className="detail"><Chevron /></span>
+      </button>
+    </div>
+  )
 
   // Pull down from the top of the result screen to start a new pickup.
   const onTouchStart = (e: TouchEvent) => { pullStart.current = window.scrollY <= 0 ? e.touches[0].clientY : null }
@@ -420,6 +444,7 @@ export default function App() {
         <button className="btn primary" onClick={() => setScanning(true)}>Scan Pick Sheet</button>
       </div>
       <button className="link entry-link small-link" onClick={typeInstead}>Can’t scan?</button>
+      {exportReminder}
 
       <CatalogPanel catalogs={catalogs} onChange={setCatalogs} />
 
@@ -630,6 +655,7 @@ export default function App() {
   const logScreen = (
     <>
       <h1 className="large-title">Log</h1>
+      {exportReminder}
 
       <div className="group">
         <div className="cell stat">
@@ -689,7 +715,7 @@ export default function App() {
         <button
           className="cell tappable center destructive"
           disabled={!log.length}
-          onClick={() => { if (confirm('Delete all logged orders?')) { setLog([]); saveLog([]) } }}
+          onClick={() => { if (confirm('Delete all logged orders?')) { setLog([]) } }}
         >
           Clear Log
         </button>
