@@ -331,3 +331,33 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
 .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.2); transition: transform .2s; }
 .toggle.on { background: #34C759; }
 .toggle.on::after { transform: translateX(20px); }
+
+/* ---------- full-screen load view + zoom ---------- */
+.load-full {
+  position: fixed; inset: 0; z-index: 60; overflow-y: auto; background: var(--bg);
+  padding: env(safe-area-inset-top) 0 calc(16px + env(safe-area-inset-bottom));
+  animation: sheet-up .22s ease-out;
+}
+@keyframes sheet-up { from { transform: translateY(40px); opacity: 0 } to { transform: none; opacity: 1 } }
+.load-full-head { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 6px 16px 4px; touch-action: none; }
+.load-full-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.load-full-title h2 { margin: 4px 0; font-size: 22px; font-weight: 700; }
+.close-x {
+  flex: none; width: 44px; height: 44px; margin-right: -6px; border: 0; border-radius: 22px; background: transparent;
+  display: inline-flex; align-items: center; justify-content: center; color: var(--secondary);
+}
+.close-x::before { content: ''; position: absolute; width: 30px; height: 30px; border-radius: 15px; background: var(--fill); z-index: -1; }
+.close-x { position: relative; isolation: isolate; }
+.load3d, .load-iso-wrap { position: relative; }
+.load-iso { touch-action: none; }
+.zoom-buttons {
+  position: absolute; right: 8px; bottom: 8px; display: flex; flex-direction: column; gap: 0;
+  border-radius: 12px; overflow: hidden; background: rgba(255, 255, 255, .92);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .18); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.zoom-buttons button {
+  width: 44px; height: 44px; border: 0; background: transparent; color: var(--accent);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.zoom-buttons button + button { border-top: 0.5px solid var(--separator); }
+.zoom-buttons button:disabled { color: #C7C7CC; }

@@ -1,7 +1,8 @@
 // 2D isometric SVG of the same scene as Load3D (shared layout in loadLayout.ts). Used while
 // three.js loads and on phones without WebGL. Flat-shaded boxes on a simple outline of the
 // equipment; tap a box to name it.
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
+import ZoomButtons, { doubleTapper, ZOOM } from './ZoomButtons'
 import { JACK_PARTS, UCART_PARTS, type Equipment } from './equipment'
 import type { Box } from './fit'
 import { layoutScene, PERSON_IN, type Placed, type ViewUnit } from './loadLayout'
@@ -145,9 +146,65 @@ export default function LoadIso(props: LoadIsoProps) {
   const pad = 8
   const vb = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...ys) - Math.min(...ys) + 2 * pad]
 
-  // About 12 px on screen whatever the scene size. The SVG fits the panel (~330 px wide, `height`
-  // tall), so its scale is set by whichever side is tighter.
-  const fontSize = 12 / Math.min(330 / vb[2], height / vb[3])
+  // Zoom: scale 1..ZOOM.max around a centre (viewBox units), the view kept inside the load.
+  const [z, setZ] = useState({ s: 1, cx: vb[0] + vb[2] / 2, cy: vb[1] + vb[3] / 2 })
+  const base = vb.join(' ')
+  useEffect(() => setZ({ s: 1, cx: vb[0] + vb[2] / 2, cy: vb[1] + vb[3] / 2 }), [base]) // new scene: back to the fitted view (eslint-disable-line react-hooks/exhaustive-deps)
+  const clampZ = (s: number, cx: number, cy: number) => {
+    const sc = Math.max(ZOOM.min, Math.min(ZOOM.max, s))
+    const hw = vb[2] / sc / 2, hh = vb[3] / sc / 2
+    return { s: sc, cx: Math.max(vb[0] + hw, Math.min(vb[0] + vb[2] - hw, cx)), cy: Math.max(vb[1] + hh, Math.min(vb[1] + vb[3] - hh, cy)) }
+  }
+  const view = [z.cx - vb[2] / z.s / 2, z.cy - vb[3] / z.s / 2, vb[2] / z.s, vb[3] / z.s]
+  const svgRef = useRef<SVGSVGElement>(null)
+  // A screen point -> viewBox coordinates.
+  const toView = (clientX: number, clientY: number) => {
+    const r = svgRef.current!.getBoundingClientRect()
+    const k = Math.max(view[2] / r.width, view[3] / r.height) // preserveAspectRatio "meet"
+    return { x: z.cx + (clientX - r.left - r.width / 2) * k, y: z.cy + (clientY - r.top - r.height / 2) * k, k }
+  }
+  // Zoom by f keeping the point p (viewBox coords) under the finger.
+  const zoomAt = (f: number, p?: { x: number; y: number }) => setZ(cur => {
+    const s = Math.max(ZOOM.min, Math.min(ZOOM.max, cur.s * f))
+    const q = p ?? { x: cur.cx, y: cur.cy }
+    return clampZ(s, q.x - (q.x - cur.cx) * (cur.s / s), q.y - (q.y - cur.cy) * (cur.s / s))
+  })
+  useEffect(() => {
+    const el = svgRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.002), toView(e.clientX, e.clientY)) }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  })
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const moved = useRef({ start: { x: 0, y: 0 }, far: false })
+  const home = () => setZ({ s: 1, cx: vb[0] + vb[2] / 2, cy: vb[1] + vb[3] / 2 })
+  const tap = useMemo(() => doubleTapper(home), [base]) // eslint-disable-line react-hooks/exhaustive-deps
+  const onDown = (e: RPointerEvent<SVGSVGElement>) => {
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.current.size === 1) moved.current = { start: { x: e.clientX, y: e.clientY }, far: false }
+    tap.onPointerDown(e)
+  }
+  const onMove = (e: RPointerEvent<SVGSVGElement>) => {
+    const prev = pointers.current.get(e.pointerId)
+    if (!prev) return
+    if (Math.hypot(e.clientX - moved.current.start.x, e.clientY - moved.current.start.y) >= ZOOM.tapSlopPx) moved.current.far = true
+    const pts0 = [...pointers.current.values()]
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const pts1 = [...pointers.current.values()]
+    if (pts1.length === 1) { // drag: pan
+      const { k } = toView(e.clientX, e.clientY)
+      setZ(cur => clampZ(cur.s, cur.cx - (e.clientX - prev.x) * k, cur.cy - (e.clientY - prev.y) * k))
+    } else if (pts1.length === 2) { // pinch: zoom around the midpoint
+      const d0 = Math.hypot(pts0[0].x - pts0[1].x, pts0[0].y - pts0[1].y), d1 = Math.hypot(pts1[0].x - pts1[1].x, pts1[0].y - pts1[1].y)
+      if (d0 > 0) zoomAt(d1 / d0, toView((pts1[0].x + pts1[1].x) / 2, (pts1[0].y + pts1[1].y) / 2))
+    }
+  }
+  const onUp = (e: RPointerEvent<SVGSVGElement>) => { pointers.current.delete(e.pointerId); tap.onPointerUp(e) }
+
+  // About 12 px on screen whatever the scene size or zoom. The SVG fits the panel (~330 px wide,
+  // `height` tall), so its scale is set by whichever side is tighter.
+  const fontSize = 12 / Math.min(330 / vb[2], height / vb[3]) / z.s
 
   // Labels on boxes with nothing on top (and the selected one).
   const labels = [...scene.boxes.filter(b => !scene.covered.has(b.id) || b.id === selected), ...scene.outside].map(b => {
@@ -157,10 +214,16 @@ export default function LoadIso(props: LoadIsoProps) {
   })
 
   return (
-    <svg className="load-iso" style={{ height }} viewBox={vb.join(' ')} role="img" aria-label={description}
-      onClick={e => { if (e.target === e.currentTarget) { onSelect?.(null); onSelectUnit?.(null) } }}>
-      {draw.map(d => d.el)}
-      {labels}
-    </svg>
+    <div className="load-iso-wrap" style={{ height }}>
+      <svg ref={svgRef} className="load-iso" style={{ height }} viewBox={view.join(' ')} role="img" aria-label={description}
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        onClickCapture={e => { if (moved.current.far) { e.stopPropagation(); moved.current.far = false } }} // a drag, not a tap
+        onClick={e => { if (e.target === e.currentTarget) { onSelect?.(null); onSelectUnit?.(null) } }}>
+        {draw.map(d => d.el)}
+        {labels}
+      </svg>
+      <ZoomButtons onIn={() => zoomAt(ZOOM.step)} onOut={() => zoomAt(1 / ZOOM.step)} onFit={home}
+        canIn={z.s < ZOOM.max - 0.01} canOut={z.s > ZOOM.min + 0.01} />
+    </div>
   )
 }

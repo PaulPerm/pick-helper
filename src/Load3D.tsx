@@ -4,8 +4,10 @@
 // boxes with thin dark edges and the lot number on top; a gray 5'9" person for scale. Long items
 // that overhang more than the limit get an amber edge; boxes that can't be loaded sit in a red
 // row past the last unit. Drag to rotate; tap a box to name it. Layout shared with LoadIso.tsx.
-import { useLayoutEffect, useMemo, useRef } from 'react'
-import { BoxGeometry, CanvasTexture, EdgesGeometry, Quaternion, RepeatWrapping, Vector3, type LineSegments } from 'three'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import ZoomButtons, { doubleTapper, ZOOM } from './ZoomButtons'
+import { BoxGeometry, CanvasTexture, EdgesGeometry, Quaternion, RepeatWrapping, TOUCH, Vector3, type LineSegments } from 'three'
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Edges, Html, OrbitControls } from '@react-three/drei'
 import { JACK_PARTS, UCART_PARTS, type Equipment } from './equipment'
@@ -33,15 +35,52 @@ export interface Load3DProps {
   description: string // read by screen readers in place of the picture
 }
 
-function FitCamera({ extent }: { extent: number }) {
+interface ZoomApi { zoomBy: (f: number) => void; fit: () => void }
+const HOME = new Vector3(10, 8, 10)
+
+// Camera + controls: auto-fit (extent = the scene's diagonal, so it stays in frame from any
+// rotation), pinch / wheel zoom from the fitted zoom up to ZOOM.max x, two-finger pan kept inside
+// the load's box. frameloop="demand": every change invalidates.
+function Controls({ extent, half, api, onZoom }: {
+  extent: number; half: Vector3; api: { current: ZoomApi | null }; onZoom: (z: number) => void
+}) {
   const { camera, size, invalidate } = useThree()
-  useLayoutEffect(() => {
-    // extent = the scene's diagonal, so everything stays in frame from any rotation
-    camera.zoom = Math.min(size.width, size.height) / (extent * 1.05)
+  const ctl = useRef<OrbitControlsImpl>(null)
+  const fitZoom = Math.min(size.width, size.height) / (extent * 1.05)
+  const report = () => onZoom(camera.zoom / fitZoom)
+  const fit = () => {
+    camera.position.copy(HOME)
+    camera.zoom = fitZoom
     camera.updateProjectionMatrix()
+    ctl.current?.target.set(0, 0, 0)
+    ctl.current?.update()
+    report()
     invalidate()
-  }, [camera, size, extent, invalidate])
-  return null
+  }
+  useLayoutEffect(fit, [fitZoom]) // eslint-disable-line react-hooks/exhaustive-deps
+  api.current = {
+    fit,
+    zoomBy: f => {
+      camera.zoom = Math.min(fitZoom * ZOOM.max, Math.max(fitZoom * ZOOM.min, camera.zoom * f))
+      camera.updateProjectionMatrix()
+      report()
+      invalidate()
+    },
+  }
+  // Keep the pan target inside the load's bounding box (move the camera with it).
+  const clampPan = () => {
+    const c = ctl.current
+    if (!c) return
+    const t = c.target
+    const k = new Vector3(Math.max(-half.x, Math.min(half.x, t.x)), Math.max(-half.y, Math.min(half.y, t.y)), Math.max(-half.z, Math.min(half.z, t.z)))
+    if (!k.equals(t)) { camera.position.add(k.clone().sub(t)); t.copy(k) }
+    report()
+  }
+  return (
+    <OrbitControls ref={ctl} makeDefault enableZoom enablePan screenSpacePanning zoomSpeed={0.8}
+      minZoom={fitZoom * ZOOM.min} maxZoom={fitZoom * ZOOM.max} maxPolarAngle={Math.PI / 2.1}
+      touches={{ ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN }} onChange={clampPan} />
+  )
 }
 
 // x/y/z in inches (z up) -> scene position (y up)
@@ -255,7 +294,7 @@ function BoxMesh({ b, color, edge, label, onSelect, selected, showLabel = true, 
   onSelect?: (id: string | null) => void; selected: boolean; showLabel?: boolean; dashed?: boolean
 }) {
   const click = (e: ThreeEvent<MouseEvent>) => {
-    if (e.delta > 4) return // that was a drag, not a tap
+    if (e.delta >= ZOOM.tapSlopPx) return // that was a drag, not a tap
     e.stopPropagation()
     onSelect?.(selected ? null : b.id)
   }
@@ -277,18 +316,22 @@ export default function Load3D(props: Load3DProps) {
   const { minX, maxX, minY, maxY, maxZ } = scene.bounds
   const spanX = maxX - minX, spanY = maxY - minY
   const extent = Math.hypot(spanX, spanY, maxZ) * S
+  const half = useMemo(() => new Vector3((spanX / 2) * S, (maxZ / 2) * S, (spanY / 2) * S), [spanX, spanY, maxZ])
+  const api = useRef<ZoomApi | null>(null)
+  const [zoom, setZoom] = useState(1)
+  const tap = useMemo(() => doubleTapper(() => api.current?.fit()), [])
   const unitClick = (i: number) => (e: ThreeEvent<MouseEvent>) => {
-    if (e.delta > 4) return // a drag, not a tap
+    if (e.delta >= ZOOM.tapSlopPx) return // a drag, not a tap
     e.stopPropagation()
     onSelect?.(null)
     onSelectUnit?.(selectedUnit === i ? null : i)
   }
 
   return (
-    <div className="load3d" style={{ height }} role="img" aria-label={description}>
+    <div className="load3d" style={{ height }} role="img" aria-label={description} onPointerDown={tap.onPointerDown} onPointerUp={tap.onPointerUp}>
       <Canvas orthographic frameloop="demand" dpr={[1, 2]} camera={{ position: [10, 8, 10], zoom: 40, near: -500, far: 500 }}
         onPointerMissed={() => { onSelect?.(null); onSelectUnit?.(null) }}>
-        <FitCamera extent={extent} />
+        <Controls extent={extent} half={half} api={api} onZoom={z => setZoom(Math.round(z * 100) / 100)} />
         <ambientLight intensity={1.5} />
         <directionalLight position={[4, 10, 6]} intensity={1.3} />
         <group position={pos(-(minX + spanX / 2), -(minY + spanY / 2), -maxZ / 2)}>
@@ -312,8 +355,9 @@ export default function Load3D(props: Load3DProps) {
             <BoxMesh key={p.id} b={p} label={label(p.id)} onSelect={onSelect} selected={selected === p.id} color="#FFFFFF" edge={RED} />
           ))}
         </group>
-        <OrbitControls enableZoom={false} enablePan={false} maxPolarAngle={Math.PI / 2.1} target={[0, 0, 0]} />
       </Canvas>
+      <ZoomButtons onIn={() => api.current?.zoomBy(ZOOM.step)} onOut={() => api.current?.zoomBy(1 / ZOOM.step)} onFit={() => api.current?.fit()}
+        canIn={zoom < ZOOM.max - 0.01} canOut={zoom > ZOOM.min + 0.01} />
     </div>
   )
 }

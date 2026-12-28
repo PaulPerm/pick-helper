@@ -173,7 +173,9 @@ export default function App() {
     return next
   })
 
-  const [showLoad, setShowLoad] = useState(false)
+  const [showLoad, setShowLoad] = useState(false) // the full-screen load view
+  const [pullDown, setPullDown] = useState(0)     // swipe-down-to-close offset
+  const sheetStart = useRef<number | null>(null)
   const [viewPick, setViewPick] = useState<number | null>(null) // candidate combo previewed in the load view
   const [pickedUnit, setPickedUnit] = useState<number | null>(null)
   const [picked3d, setPicked3d] = useState<string | null>(null)
@@ -581,11 +583,25 @@ export default function App() {
 
       {p.tier !== 'hand' && (
         <div className="group load-group">
-          <button className="cell tappable" onClick={() => setShowLoad(v => !v)} aria-expanded={showLoad}>
+          <button className="cell tappable" onClick={() => setShowLoad(true)} aria-haspopup="dialog">
             <span className="cell-body">Show load</span>
-            <span className={`detail disclosure ${showLoad ? 'open' : ''}`}><Chevron /></span>
+            <span className="detail"><Chevron /></span>
           </button>
           {showLoad && load && (
+            <div className="load-full" role="dialog" aria-modal="true" aria-label="Load view"
+              style={pullDown ? { transform: `translateY(${pullDown}px)` } : undefined}>
+              <div className="load-full-head"
+                onTouchStart={e => { sheetStart.current = e.touches[0].clientY }}
+                onTouchMove={e => { if (sheetStart.current !== null) setPullDown(Math.max(0, e.touches[0].clientY - sheetStart.current)) }}
+                onTouchEnd={() => { if (pullDown > 100) setShowLoad(false); setPullDown(0); sheetStart.current = null }}>
+                <div className="sheet-grabber" />
+                <div className="load-full-title">
+                  <h2>{comboLabel(load.view.combo)}</h2>
+                  <button className="close-x" onClick={() => setShowLoad(false)} aria-label="Close load view">
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" /></svg>
+                  </button>
+                </div>
+              </div>
             <div className="load-body">
               <div className="chips" role="radiogroup" aria-label="Preview on">
                 {options.map((o, i) => (
@@ -614,6 +630,7 @@ export default function App() {
                   selectedUnit: pickedUnit,
                   onSelectUnit: setPickedUnit,
                   person: showPerson,
+                  height: Math.max(300, Math.round(window.innerHeight * 0.55)),
                   description: `${comboLabel(load.view.combo)} with ${plural(p.boxes.length, 'box')}${load.unplaced.length ? `, ${load.unplaced.length} won't fit` : ''}`,
                 }
                 const flat = <LoadIso {...viewProps} />
@@ -645,9 +662,10 @@ export default function App() {
               {load.longOver > 0 && <p className="load-caption amber">⚠ Long items overhang {Math.round(load.longOver)} in.</p>}
               {load.capped && <p className="load-caption secondary">Only the first {p.boxes.length} boxes are drawn.</p>}
               <p className="load-caption secondary split-row">
-                <span>Sizes are estimated from the listings. Drag to rotate; tap a box to see its lot.</span>
+                <span>Sizes are estimated from the listings. Drag to rotate, pinch to zoom, two fingers to move, double-tap to reset; tap a box to see its lot.</span>
                 <button className="link small" onClick={() => setShowPerson(v => !v)}>{showPerson ? 'Hide person' : 'Show person'}</button>
               </p>
+            </div>
             </div>
           )}
         </div>
