@@ -59,7 +59,7 @@ export function snapToCatalog(lots: Lot[], idx: CatalogIndex): SnapResult {
         res.dropped.push(l.lot)
         continue
       }
-      res.kept.push(l)
+      res.kept.push(hasTitle ? l : { ...l, text: exact.title }) // a bare lot number gets its catalog title
       continue
     }
 

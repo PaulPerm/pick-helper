@@ -123,7 +123,8 @@ export function estimateBox(lot: Lot): Box {
   const kd = knockdownKind(text)
   if (kd === 'bulky') return { ...box(FIT.sizeClass.L, 'size-class'), note: 'ships bulky: generic large box' }
   if (kd) {
-    const listed = dims.length >= 2 ? dims : def
+    // One listed size ("70-in. TV Stand") is the assembled length; the rest from the size guess.
+    const listed = dims.length >= 2 ? dims : dims.length === 1 ? [Math.max(dims[0], def[0]), def[1], def[2]] : def
     const fp = flatPack(kd, listed)!
     return { ...box(fp, dims.length >= 2 ? 'title' : 'rule'), note: knockdownEvidence(listed, fp) }
   }

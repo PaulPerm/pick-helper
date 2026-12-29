@@ -36,6 +36,8 @@ describe('pull-hibid cleaning', () => {
     expect(isAnnouncement({ lotNumber: '1a', lead: 'WELCOME TO OUR AUCTION' })).toBe(true)
     expect(isAnnouncement({ lotNumber: '2', lead: 'DO NOT BID - pickup info' })).toBe(true)
     expect(isAnnouncement({ lotNumber: '64PP', lead: 'Eclipse Blackout Eyeshade' })).toBe(false)
+    expect(isAnnouncement({ lotNumber: '1427', lead: 'Welcome Bow 24 in. x 36 in. Layering Mat' })).toBe(false) // a real item
+    expect(isAnnouncement({ lotNumber: '999a', lead: 'P OR PP' })).toBe(true)
   })
 
   it('writes a CSV the app reads back, quotes and newlines intact, with sizes the enrichment can use', () => {

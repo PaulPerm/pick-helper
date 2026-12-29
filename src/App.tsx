@@ -305,7 +305,13 @@ export default function App() {
   })
 
   const addLot = (d: LotDraft): string | null => {
-    const l = draftToLot(d)
+    let l = draftToLot(d)
+    // A typed lot with no title takes its title (and auction) from a downloaded catalog.
+    if (!l.text.trim()) {
+      const hits = catalogIndex.all.get(l.lot) ?? []
+      const auction = hits.length ? [...catalogIndex.byAuction].find(([, m]) => m.get(l.lot) === hits[0])?.[0] : undefined
+      if (hits[0]) l = { ...l, text: hits[0].title, auction, id: auction ? `${auction}-${l.lot}` : l.id }
+    }
     if (lots.some(x => x.id === l.id)) return `Lot ${l.lot} is already on the list.`
     setLots(prev => [...prev, l])
     if (pages.some(Boolean)) markFixed(l.id) // added to a scanned list = the scan missed it

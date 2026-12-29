@@ -57,3 +57,34 @@ describe('knock-down products ship flat', () => {
     expect(sizeLot(lot('1400 Nexgrill 4-Burner Propane Gas Grill 52 x 22 x 45')).size).toBe('L')
   })
 })
+
+describe('fixes found in the 1124 catalog', () => {
+  it('a weight capacity is not the item weight (1255r lag shields)', () => {
+    const x = extractText('5/16 x 1-3/4 Zinc-Alloy Lag Shields (20-Pack)',
+      'Brand: Everbilt\nModel: 803632\nMaximum Weight Capacity (lb.): 250.\nPackage Quantity: 20.\nProduct Weight (lb.): 0.71 lb.')
+    expect(x.weightLb).toBe(0.71)
+    expect(x.estimates.filter(e => e.kind === 'title')).toEqual([]) // 5/16 x 1-3/4 in: too small to be a box size
+  })
+
+  it('fractions read as fractions', async () => {
+    const { dimsInches } = await import('./engine')
+    expect(dimsInches('5/16 x 1-3/4 Lag Shields')).toEqual([0.3125, 1.75])
+  })
+
+  it('1255 70-in. TV stand: the same flat box with or without the catalog', () => {
+    expect(dims(estimateBox(lot('1255 70-in. Black Marble TV Stand with LED Lights')))).toEqual([72, 26, 6])
+    const x = extractText('70-in. Black Marble TV Stand with LED Lights',
+      'Product Weight (lb.): 57.98 lb.\nWeight Capacity (lb.): 290 lb.\nProduct Depth (in.): 13.78 in.\nProduct Height (in.): 22.2 in.\nProduct Width (in.): 71 in.')
+    expect(x.best).toMatchObject({ source: 'assembled', confidence: 0.6, dims: { l: 73, w: 24.2, h: 4.1 } })
+    expect(x.weightLb).toBe(57.98)
+  })
+})
+
+describe('catalog titles for bare lot numbers', () => {
+  it('a pasted or scanned lot number with no title takes the catalog title', async () => {
+    const { indexCatalogs, snapToCatalog } = await import('./enrich/snap')
+    const idx = indexCatalogs([{ auctionId: '1124', lots: [{ lot: '1255', title: '70-in. Black Marble TV Stand with LED Lights', description: '', imageUrls: [] }] }])
+    const kept = snapToCatalog(parseLots('1124 HOME IMPROVEMENT\n1255'), idx).kept
+    expect(kept.map(l => [l.id, l.text])).toEqual([['1124-1255', '70-in. Black Marble TV Stand with LED Lights']])
+  })
+})

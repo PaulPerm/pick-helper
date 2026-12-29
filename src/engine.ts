@@ -299,6 +299,9 @@ export function parseLots(input: string, opts: ParseOptions = {}): Lot[] {
 
 export function dimsInches(text: string): number[] {
   const s = text.toLowerCase().replace(/,/g, '')
+    // fractions: "1-3/4" / "1 3/4" -> 1.75, "5/16" -> 0.3125 (else "5/16 x 1-3/4" reads as 16 x 4)
+    .replace(/(\d+)[\s-]+(\d+)\/(\d+)/g, (_, a, b, c) => String(+a + +b / +c))
+    .replace(/(\d+)\/(\d+)/g, (_, a, b) => (+b ? String(+a / +b) : _))
     // drop volume/area so "1.1 cu. ft." and "300 sq ft" aren't lengths
     .replace(/\d+(\.\d+)?[\s-]*(cu|sq|square|cubic)\.?\s*(ft|feet)\.?/g, ' ')
   const out: number[] = []

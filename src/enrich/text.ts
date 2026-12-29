@@ -29,7 +29,17 @@ const num = (s: string) => parseFloat(s.replace(/,/g, ''))
 const toIn = (v: number, unit: string) => (/mm/i.test(unit) ? v / 25.4 : /cm/i.test(unit) ? v / 2.54 : /f(ee)?t|'/i.test(unit) ? v * 12 : v)
 const round = (d: Dims): Dims => ({ l: Math.round(d.l * 10) / 10, w: Math.round(d.w * 10) / 10, h: Math.round(d.h * 10) / 10 })
 
-function weight(text: string): number | undefined {
+// Lines about what an item can HOLD ("Maximum Weight Capacity (lb.): 250", "supports up to 290
+// lbs") are not its weight.
+const CAPACITY = /capacity|load|supports?|rated|holds?|maximum|\bmax\b|up to/i
+
+function weight(raw: string): number | undefined {
+  const lines = raw.split('\n').filter(l => !CAPACITY.test(l))
+  const own = lines.find(l => /(product|item|unit|shipping|net|gross)\s+weight/i.test(l))
+  return (own ? weightIn(own) : undefined) ?? weightIn(lines.join('\n'))
+}
+
+function weightIn(text: string): number | undefined {
   const lb = text.match(/(?:product\s+)?weight[^\n:]*?\(?\s*lbs?\.?\s*\)?\s*[:\-]?\s*([\d.,]+)/i)
     ?? text.match(/(?:case|net|gross|shipping|item)?\s*w(?:eigh)?t\.?\s*[:\-]?\s*([\d.,]+)\s*(?:lbs?|pounds)\b/i)
     ?? text.match(/\b([\d.,]+)\s*(?:lbs?|pounds)\b/i)

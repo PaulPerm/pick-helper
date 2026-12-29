@@ -57,8 +57,9 @@ export function cleanDescription(html) {
   return out
 }
 
-// "a" lots are announcements (WELCOME / DO NOT BID), not items.
-export const isAnnouncement = r => /^\d*a$/i.test(ws(r.lotNumber)) || /\bwelcome\b|do not bid/i.test(ws(r.lead))
+// Announcements (WELCOME, NO SHIPPING, TERMS...) have an "a" lot number (1a, 11a, 999a). Titles
+// alone aren't a signal: "Welcome Bow ... Layering Mat" (1124 lot 1427) is a real item.
+export const isAnnouncement = r => /^\d*a$/i.test(ws(r.lotNumber)) || /\bdo not bid\b/i.test(ws(r.lead))
 
 export function toRow(r) {
   return { lot: ws(r.lotNumber).toLowerCase(), title: ws(r.lead), description: cleanDescription(r.description) }
@@ -116,6 +117,10 @@ async function main() {
   mkdirSync('data/catalogs', { recursive: true })
   const file = `data/catalogs/catalog-${auctionNumber}.csv`
   writeFileSync(file, toCsv(good))
+  // What was left out, for checking (catalog data only: lot number + title).
+  const skippedFile = `data/catalogs/skipped-${auctionNumber}.txt`
+  writeFileSync(skippedFile, [...announcements.map(r => `announcement\t${ws(r.lotNumber)}\t${ws(r.lead)}`),
+    ...bad.map(r => `unusable\t${r.lot}\t${r.title}`)].join('\n') + '\n')
   const kb = statSync(file).size / 1024
   console.log(`\n${file}: ${good.length} lots, ${kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${Math.round(kb)} KB`}`)
   console.log(`skipped ${announcements.length} announcement lots${bad.length ? `, ${bad.length} with an unusable lot number or no title (e.g. ${bad.slice(0, 3).map(r => r.lot || '?').join(', ')})` : ''}${rows.length - bad.length - good.length ? `, ${rows.length - bad.length - good.length} duplicates` : ''}`)
