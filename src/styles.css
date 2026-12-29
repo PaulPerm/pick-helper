@@ -361,3 +361,13 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
 }
 .zoom-buttons button + button { border-top: 0.5px solid var(--separator); }
 .zoom-buttons button:disabled { color: #C7C7CC; }
+
+/* ---------- catalog-mode scan ---------- */
+.sub.corrected { font-style: italic; }
+.cell.not-read { color: #9A5B00; font-weight: 600; }
+.small-print { font-size: 13px; margin: 0 0 8px; }
+.scan-details {
+  max-height: 50vh; overflow: auto; margin: 0 0 12px; padding: 10px; border-radius: 10px;
+  background: var(--fill); font-size: 12px; line-height: 1.35; white-space: pre-wrap; word-break: break-word;
+  -webkit-user-select: text; user-select: text;
+}

@@ -36,4 +36,4 @@ export const SIZE_DESC: Record<Size, string> = {
 }
 
 // Suffix chips on the manual entry keypad ('' = no suffix, inside floor).
-export const SUFFIX_CHIPS = ['', 'r', 't', 'b', 'pp', 'w', 'o', 'ow', 's', 'os']
+export const SUFFIX_CHIPS = ['', 'r', 't', 'b', 'pp', 'w', 'o', 'ow', 's', 'os', 'ss', 'l', 'pl'] // ss / l / pl: zone unknown for now

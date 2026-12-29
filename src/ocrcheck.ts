@@ -24,7 +24,7 @@ export function linesOf(page: PageLike): OcrLine[] {
   return out
 }
 
-const LOT_TOKEN = /^(\d{1,5})(pp|os|ow|r|t|b|w|s|c|o)?$/
+const LOT_TOKEN = /^(\d{1,5})(pp|pl|os|ow|ss|r|t|b|w|s|c|o|l)?$/
 const clean = (s: string) => s.toLowerCase().replace(/[^0-9a-z]/g, '')
 // Last resort only: digits OCR commonly confuses with each other.
 const DIGIT_SWAPS: Record<string, string[]> = {

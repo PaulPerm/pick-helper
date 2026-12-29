@@ -2,6 +2,8 @@
 // in-memory canvases, read by tesseract.js locally, then dropped.
 // (The OCR engine + English data are downloaded once and cached by the browser.)
 import type { Worker } from 'tesseract.js'
+import { linesOf, type OcrLine } from './ocrcheck'
+import { COLUMN_CHARS, type Imaging } from './scan/pipeline'
 
 export type OcrWorker = Worker
 
@@ -59,4 +61,41 @@ export function cropScaled(
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(src, x, y, w, h, 0, 0, out.width, out.height)
   return out
+}
+
+// Catalog mode: a worker that reads only lot-number characters from a cropped column. The page
+// segmentation mode changes per read (block for the column, single line for one row).
+export interface ColumnReader { worker: OcrWorker; read: (img: HTMLCanvasElement, psm: 6 | 7 | 11) => Promise<{ text: string; confidence: number; lines: OcrLine[] }> }
+export async function createColumnReader(): Promise<ColumnReader> {
+  const { createWorker, PSM } = await import('tesseract.js')
+  const w = await createWorker('eng')
+  const MODE = { 6: PSM.SINGLE_BLOCK, 7: PSM.SINGLE_LINE, 11: PSM.SPARSE_TEXT }
+  await w.setParameters({ tessedit_char_whitelist: COLUMN_CHARS, tessedit_pageseg_mode: MODE[6] })
+  let cur: 6 | 7 | 11 = 6
+  return {
+    worker: w,
+    read: async (img, psm) => {
+      if (psm !== cur) { await w.setParameters({ tessedit_pageseg_mode: MODE[psm] }); cur = psm }
+      const { data } = await w.recognize(img, {}, { text: true, blocks: true })
+      return { text: data.text, confidence: data.confidence, lines: linesOf(data) }
+    },
+  }
+}
+
+// A canvas as the scan pipeline's Imaging: crops are new canvases, scaled with smoothing.
+export function canvasImaging(src: HTMLCanvasElement): Imaging<HTMLCanvasElement> {
+  return {
+    width: src.width,
+    height: src.height,
+    crop: async (r, scale) => {
+      const out = document.createElement('canvas')
+      out.width = Math.max(1, Math.round(r.w * scale))
+      out.height = Math.max(1, Math.round(r.h * scale))
+      const ctx = out.getContext('2d')!
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, out.width, out.height)
+      return out
+    },
+  }
 }

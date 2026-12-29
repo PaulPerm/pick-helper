@@ -8,6 +8,7 @@ import {
 import { checkLots, type LotCheck } from './ocrcheck'
 import { SIZES, SIZE_LABEL } from './vocab'
 import { useLiveScan, type Capture } from './useLiveScan'
+import { detailsText, type ScanDetails } from './scan/pipeline'
 import Scanner from './Scanner'
 import ScanStrip from './ScanStrip'
 import LotEditor, { type LotDraft } from './LotEditor'
@@ -38,6 +39,7 @@ type Modal =
   | { kind: 'add' }
   | { kind: 'check'; id: string }
   | { kind: 'wrong' }
+  | { kind: 'details' }
 
 // Plain names for where a size estimate came from.
 const SOURCE_LABEL: Record<string, string> = {
@@ -161,6 +163,12 @@ export default function App() {
   const pullStart = useRef<number | null>(null)
   const noteTimer = useRef<ReturnType<typeof setTimeout>>()
   const lastSnap = useRef<ReturnType<typeof snapToCatalog> | null>(null)
+  // Catalog-mode scan results: lot id -> what was read ("851"), rows not read per page, and
+  // the lot-column reads for Scan details (lot numbers only, no customer data).
+  const [corrected, setCorrected] = useState<Record<string, string>>({})
+  const [missing, setMissing] = useState<Record<number, number>>({})
+  const [scanDetails, setScanDetails] = useState<{ page: number; d: ScanDetails }[]>([])
+  const notRead = Object.values(missing).reduce((a, b) => a + b, 0)
 
   // Field-trial timing: when the camera opened for this pickup, how long until the first result,
   // and which lots the picker had to fix (edit, confirm a Check, add, delete, resize).
@@ -260,7 +268,7 @@ export default function App() {
   // ---- pages and lots ----
 
   // Add (or, for a retake, replace) a page. Returns how many new lots it added.
-  const addPage = (text: string, lines: Capture['lines'], target?: number): number => {
+  const addPage = (text: string, lines: Capture['lines'], target?: number, c?: Capture): number => {
     const next = [...pages]
     const idx = target ?? next.length
     next[idx] = text
@@ -274,11 +282,19 @@ export default function App() {
     setPages(next)
     setLots([...lots, ...fresh])
     setLotPage(m => ({ ...m, ...Object.fromEntries(fresh.map(l => [l.id, idx])) }))
-    setChecks(c => ({ ...c, ...checkLots([...lots, ...fresh], lines, fresh.map(l => l.id)) }))
+    setChecks(ch => ({ ...ch, ...checkLots([...lots, ...fresh], lines, fresh.map(l => l.id)) }))
+    // Catalog mode: which lots were corrected, how many rows weren't read, what the scan saw.
+    if (c?.corrections) setCorrected(m => ({ ...m, ...c.corrections }))
+    if (c?.missing !== undefined) setMissing(m => ({ ...m, [idx]: c.missing! }))
+    if (c?.details) setScanDetails(d => [...d.filter(x => x.page !== idx), { page: idx, d: c.details! }].slice(-20))
     return fresh.length
   }
 
-  const snapNote = () => {
+  const snapNote = (c?: Capture) => {
+    if (c?.details) { // catalog mode: snapping happened in the scan
+      const fixedN = Object.keys(c.corrections ?? {}).length
+      return (fixedN ? ` · corrected ${fixedN}` : '') + (c.missing ? ` · ${plural(c.missing, 'lot')} not read` : '')
+    }
     const s = lastSnap.current
     if (!s || (!s.snapped.length && !s.dropped.length)) return ''
     return (s.snapped.length ? ` · fixed ${s.snapped.length}` : '') + (s.dropped.length ? ` · ignored ${s.dropped.length} not in catalog` : '')
@@ -287,20 +303,25 @@ export default function App() {
   const onCapture = (c: Capture) => {
     if (scanning) {
       if (!c.lots.length) { setScanMsg('No lots found. Move closer, add light, hold the sheet flat.'); return }
-      const added = addPage(c.text, c.lines, retake ?? undefined)
+      const added = addPage(c.text, c.lines, retake ?? undefined, c)
       if (scanMs.current === undefined && scanStart.current !== null && added) scanMs.current = performance.now() - scanStart.current
       setRetake(null); setScanMsg('')
       setScanning(false); setTab('scan'); go('result')
-      showNote((added ? `+${plural(added, 'lot')}` : 'No new lots on that page') + snapNote())
+      showNote((added ? `+${plural(added, 'lot')}` : 'No new lots on that page') + snapNote(c))
     } else {
-      const added = addPage(c.text, c.lines)
-      if (added) showNote(`+${plural(added, 'lot')}` + snapNote())
+      const added = addPage(c.text, c.lines, undefined, c)
+      if (added) showNote(`+${plural(added, 'lot')}` + snapNote(c))
     }
   }
 
+  const lastAuction = [...lots].reverse().find(l => l.auction)?.auction
+  const scanCatalog = useMemo(() => (catalogIndex.all.size ? { index: catalogIndex, hint: lastAuction } : null), [catalogIndex, lastAuction])
   const scan = useLiveScan({
     camera: scanning || onResult,
     reading: (scanning && !spotShowing && !retripEntry) || (onResult && !stripPaused && !modal),
+    // With a catalog downloaded only lot numbers are read; the auction carries over from the
+    // previous page until the next header line.
+    catalog: scanCatalog,
     onCapture,
   })
 
@@ -315,6 +336,8 @@ export default function App() {
     if (lots.some(x => x.id === l.id)) return `Lot ${l.lot} is already on the list.`
     setLots(prev => [...prev, l])
     if (pages.some(Boolean)) markFixed(l.id) // added to a scanned list = the scan missed it
+    // one "not read" row is now typed in
+    setMissing(m => { const k = Object.keys(m).find(p => m[+p] > 0); return k === undefined ? m : { ...m, [k]: m[+k] - 1 } })
     return null
   }
 
@@ -346,6 +369,7 @@ export default function App() {
     setLots(prev => prev.filter(l => !gone.has(l.id)))
     setChecks(c => Object.fromEntries(Object.entries(c).filter(([id]) => !gone.has(id))))
     setPages(prev => prev.map((t, i) => (i === k ? '' : t)))
+    setMissing(m => ({ ...m, [k]: 0 }))
     setRetake(k)
     setModal(null)
     scan.resetPage()
@@ -357,6 +381,7 @@ export default function App() {
     setOverrides({}); setPicked(new Set()); setCorrection(null); setRetake(null)
     setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false); setPicked3d(null); setViewPick(null); setPickedUnit(null)
     setFixed(new Set()); scanMs.current = undefined
+    setCorrected({}); setMissing({}); setScanDetails([])
   }
 
   const cycleSize = (id: string, current: Size) => {
@@ -697,6 +722,7 @@ export default function App() {
                   <div className="cell-body">
                     <div className="truncate"><b>{i.lot}</b>{i.qty > 1 ? ` ×${i.qty}` : ''} {i.text || <span className="secondary">(no title)</span>}</div>
                     <div className="sub truncate">{unitGroups ? `${ZONE_LABEL[i.zone]} · ` : ''}{SIZE_LABEL[i.size]} · {i.reason}</div>
+                    {corrected[i.id] && <div className="sub corrected">corrected from {corrected[i.id]}</div>}
                   </div>
                   {check && (
                     <button className="check-tag" onClick={() => setModal({ kind: 'check', id: i.id })} aria-label={`Check lot ${i.lot}: the scan wasn’t sure`}>
@@ -721,12 +747,18 @@ export default function App() {
       ))}
 
       <div className="group spaced">
+        {notRead > 0 && (
+          <button className="cell tappable not-read" onClick={() => setModal({ kind: 'add' })}>
+            <span className="cell-body">{plural(notRead, 'lot')} not read: tap to type {notRead > 1 ? 'them' : 'it'}</span>
+          </button>
+        )}
         <button className="cell tappable" onClick={() => setModal({ kind: 'add' })}>
           <span className="cell-body link-text">Add Missing Lot</span>
         </button>
       </div>
       <div className="group-footer">
         {picked.size} of {p.items.length} picked (optional). Point the camera strip at the next page to add it.
+        {scanDetails.length > 0 && <> <button className="link small" onClick={() => setModal({ kind: 'details' })}>Scan details</button></>}
       </div>
 
       <div className="bottom-bar">
@@ -866,6 +898,21 @@ export default function App() {
             </button>
           </>
         )}
+
+        {modal.kind === 'details' && (() => {
+          const text = scanDetails.slice().sort((a, b) => a.page - b.page).map(x => detailsText(x.d, x.page + 1)).join('\n\n')
+          return (
+            <>
+              <div className="sheet-head">
+                <h2 className="sheet-title">Scan Details</h2>
+                <button className="link" onClick={() => setModal(null)}>Done</button>
+              </div>
+              <p className="secondary small-print">What the camera read in the Lot # column, what each reading snapped to, and what was dropped. Lot numbers only: no names or addresses.</p>
+              <pre className="scan-details">{text}</pre>
+              <button className="btn secondary" onClick={() => { navigator.clipboard?.writeText(text).then(() => showNote('Copied'), () => showNote('Copy failed: select the text instead')) }}>Copy</button>
+            </>
+          )
+        })()}
 
         {modal.kind === 'add' && (
           <>

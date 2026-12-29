@@ -29,7 +29,7 @@ export interface ColumnParse { layout: Layout; rows: Row[]; text: string }
 export const COLUMN_PAD = 15 // px tolerance around a column's edges
 const LOT_TOKEN = /^\d{1,5}[a-z]{0,2}$/i
 // Lines that only appear once, after the last lot. (Not "Hammer Price": that repeats per lot.)
-const FOOTER = /lot total|tax total|subtotal|balance\s*(due|[:$])|settlement|receipt|amount due|grand total|total due/i
+export const FOOTER = /lot total|tax total|subtotal|balance\s*(due|[:$])|settlement|receipt|amount due|grand total|total due/i
 
 const clean = (s: string) => s.replace(/[^0-9a-z#]/gi, '')
 // A lot number as printed: "1076", "225r", "64pp" (a trailing period/comma from OCR is allowed).

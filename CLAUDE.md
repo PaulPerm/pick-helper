@@ -49,6 +49,7 @@ A lot number is digits plus an optional suffix (`1607w`). The suffix is where it
 | `o` | Outside floor | |
 | `ow` | Outside wall | |
 | `os` | Outside skid | Confirmed skid lot: always XL |
+| `ss`, `l`, `pl` | Unknown spot | Seen on 1124 (`l` lots look like Lewisburg skids); meaning not confirmed yet |
 
 OCR often reads a trailing suffix as a digit (`225r`→`2251`, `777o`→`7770`); see
 `suggestLotCandidates`, and the 0→o / 5→s fix in `parseLots`, which needs evidence.
@@ -100,9 +101,22 @@ camera ─► scan ─► parse ─► catalog snap ─► size ─► pack ─�
 ```
 
 1. **Scan**: `src/useLiveScan.ts` (shared camera and tesseract workers), `src/Scanner.tsx`,
-   `src/ScanStrip.tsx`, `src/ocr.ts`. Auto-capture (`src/capture.ts`) fires when the same lot
-   set is read twice with conf ≥ 60 and `frameReady` holds (every Hammer Price row has its lot, 600 ms
-   settle). A second worker re-reads lot numbers as a single line (`refine`).
+   `src/ScanStrip.tsx`, `src/ocr.ts`. Two modes:
+   - **Catalog mode** (any catalog downloaded; `src/scan/pipeline.ts`): titles come from the
+     catalog, never from OCR. `locate` finds the columns, auction header lines and Hammer Price
+     rows (main worker, frame ≤ 1000 px). Then only the Lot # column is read (crop, ≥ 2x,
+     whitelist `0123456789prtbwsocaplPRTBWSOCAPL`, PSM 6, PSM 11 if rows are missing), and every
+     lot line is re-read on its own (PSM 7, 3x and 2x). `snapToken` snaps each reading to the
+     catalog of the sheet's auction (header line, else carried over from the previous page);
+     `vote` keeps the lot most readings agree on and never guesses a tie (1255r vs 1256r) or an
+     ambiguous number (64 with 64pp and 64r both in the catalog). Rows seen (Hammer Price lines,
+     else the Qty column) minus lots kept = "N lots not read: tap to type it". Qty is read per
+     row from its cell (corrected for a tilted sheet). Capture: same lot set 2 passes in a row
+     with nothing missing, or 4 passes. The result screen shows "corrected from 851" and a Scan
+     details sheet (lot column as read, what snapped to what, what was dropped; copyable).
+   - **No catalog**: the whole frame is read. Auto-capture (`src/capture.ts`) fires when the
+     same lot set is read twice with conf ≥ 60 and `frameReady` holds (every Hammer Price row
+     has its lot, 600 ms settle). A second worker re-reads lot numbers as a single line (`refine`).
 2. **Parse**: `src/columns.ts` uses tesseract word boxes to find the Lot# / Title / Qty
    columns (strict lot tokens, stops at footer totals, per-lot price lines skipped), then
    `pageText` → `parseLots` in `src/engine.ts` (auction headers, qty, junk lines, suffix fixes).
@@ -170,6 +184,12 @@ All env vars are listed in `.env.example`.
 - `data/sample-catalog-1120.csv`: 55-lot stand-in catalog built from ground truth (titles and
   model numbers only, no real descriptions).
 - Keep any real pick-sheet PDF out of git; commit only cropped table images with buyer info removed.
+- `src/fixtures/scan/`: synthetic pick-sheet pages (placeholder buyer "Pat Example"), made by
+  `scripts/make-scan-fixtures.mjs` (`1120`: 4 pages, the big test order; `trial`: 5 pages, 27 real
+  1123/1124 lots incl. look-alikes 64pp/64r and 1255/1255r, titles from `data/catalogs/`).
+  `npm run test:ocr` runs real tesseract on them (slow, not part of `npm test`): `trial.ocr.test.ts`
+  checks catalog mode reads every lot with zero fake lots, on clean and on soft/tilted/JPEG
+  "phone" frames, against the full catalogs when `data/catalogs/` has them.
 
 ## Known untested / not done
 
@@ -179,8 +199,11 @@ All env vars are listed in `.env.example`.
   existing localStorage log, and the persistent-storage request (checked only in headless Chrome).
 - **Paid stages have never been run:** spec lookup (SerpApi) and the Claude batch with photos
   (`sharp` resize).
-- **`scripts/pull-hibid.mjs` has only been tested offline** (cleaning + CSV round trip); the first
-  real pull is yours.
+- **Catalog-mode scanning has only run on synthetic sheets** (Node and headless Chrome via
+  photo upload), never on a real pick sheet or the live camera on an iPhone. Real sheet layout,
+  fonts and the header rule may differ. On the soft/tilted fixture frames 2 Qty cells still
+  misread (11 vs 1). Speed items not done yet: self-hosted tesseract core, tessdata_fast,
+  blurry-frame skipping.
 - **HiBid fetch is a stub** (`api/_lib/hibid.ts` throws). It stays off until there is permission and a real request shape.
 - **Real catalog descriptions** have not been tested; the sample catalog has titles and model numbers only.
 - **Equipment sizes and limits** in `src/equipment.ts` are placeholders (`TODO MEASURE`), as are
@@ -190,7 +213,6 @@ All env vars are listed in `.env.example`.
 - **Multi-page PDF scan bug repro** is blocked until there's a PDF; auto-capture on a real
   multi-page sheet hasn't been verified.
 - **Not started:**
-  - scan speed work
   - "Will it fit?" Steps 2–3
   - hardening Phases 2–4
   - OCR accuracy Phases 2–4

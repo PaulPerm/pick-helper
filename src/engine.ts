@@ -16,6 +16,7 @@ export type Tier = 'hand' | EquipId
 export type Zone =
   | 'rack' | 'prepick' | 'floor' | 'wall' | 'skid'
   | 'outside' | 'outside-wall' | 'outside-skid'
+  | 'unknown' // ss / l / pl (seen on 1124): where these live isn't known yet
 
 export interface Lot {
   id: string       // unique key: "1120-1607w" when the auction is known, else "1607w"
@@ -116,6 +117,8 @@ export const SUFFIX_ZONE: Record<string, Zone> = {
   o: 'outside',
   ow: 'outside-wall',
   os: 'outside-skid',
+  // Seen on 1124, meaning not confirmed yet (l lots look like Lewisburg skids).
+  ss: 'unknown', l: 'unknown', pl: 'unknown',
 }
 
 export const ZONE_LABEL: Record<Zone, string> = {
@@ -127,17 +130,18 @@ export const ZONE_LABEL: Record<Zone, string> = {
   outside: 'Outside floor',
   'outside-wall': 'Outside wall',
   'outside-skid': 'Outside skid',
+  unknown: 'Unknown spot (ss / l / pl)',
 }
 
 // Walking order for the pick list.
 export const ZONE_ORDER: Zone[] = [
-  'rack', 'prepick', 'floor', 'wall', 'skid', 'outside', 'outside-wall', 'outside-skid',
+  'rack', 'prepick', 'floor', 'wall', 'skid', 'outside', 'outside-wall', 'outside-skid', 'unknown',
 ]
 
 // Used when a lot has no title or nothing matched.
 const ZONE_DEFAULT: Record<Zone, Size> = {
   rack: 'S', prepick: 'S', floor: 'M', wall: 'M',
-  outside: 'M', 'outside-wall': 'M', skid: 'XL', 'outside-skid': 'XL',
+  outside: 'M', 'outside-wall': 'M', skid: 'XL', 'outside-skid': 'XL', unknown: 'M',
 }
 
 // A keyword rule: `re` matches the title; `not` (optional) vetoes the rule when it also
@@ -178,7 +182,7 @@ const LONG_THIN = /blinds?\b|shades?\b|curtain|rod\b/
 
 // ---------- parsing ----------
 
-const LOT_LINE = /^\s*(\d{1,5})(pp|os|ow|r|t|b|w|s|c|o)?\b[\s:.\-]*(.*)$/i
+const LOT_LINE = /^\s*(\d{1,5})(pp|pl|os|ow|ss|r|t|b|w|s|c|o|l)?\b[\s:.\-]*(.*)$/i
 // Sheet lines that are never lots. Kept narrow: words like premium/balance/printed also appear in
 // real titles ("AirGuard Premium Underlayment"), so only their receipt forms are matched.
 const JUNK = /hammer price|receipt|lot total|buyer'?s premium|premium\s*[:($]|tax total|balance\s*(due|[:$])|settlement|auction date|bidcard|@|global payments|invoice|page \d|^printed|qty sold|^lot #|^title|^description|^charge|^amount|discount|pd cash|gift ?card/i
@@ -519,8 +523,8 @@ export const isSkid = (l: Lot) => l.suffix === 's' || l.suffix === 'os' || l.suf
 const SUFFIX_CONFUSION: Record<string, string[]> = {
   1: ['r', 't', 'l'], 7: ['t', 'r'], 5: ['s'], 0: ['o'], 6: ['b'], 8: ['b'], e: ['c'],
 }
-const VALID_SUFFIXES = new Set(['', 'r', 't', 'b', 'pp', 'w', 'o', 'ow', 's', 'os', 'c'])
-const HOME_SUFFIXES = new Set(['', 'r', 'pp', 'w', 'o', 'ow', 's', 'os'])
+export const VALID_SUFFIXES = new Set(['', 'r', 't', 'b', 'pp', 'w', 'o', 'ow', 's', 'os', 'c', 'ss', 'l', 'pl'])
+const HOME_SUFFIXES = new Set(['', 'r', 'pp', 'w', 'o', 'ow', 's', 'os', 'ss', 'l', 'pl'])
 const TOOL_WORDS = /\b(tools?|batter(y|ies)|drill|driver|impact|saw|grinder|sander|charger|blower|nailer|m12|m18|fuel|flexvolt|dewalt|milwaukee|ryobi|ridgid|makita|\d{2}v)\b|one\+/i
 const LOT_PARTS = /^(\d{1,5})([a-z]{0,2})$/
 
