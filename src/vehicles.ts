@@ -7,6 +7,7 @@
 import { isSkid, type Lot } from './engine.js'
 import { boxesFor, type Box, type CatalogDims } from './fit.js'
 import { packLoad, type DeckSpec, type LoadPack } from './pack.js'
+import type { ViewEquip } from './loadLayout.js'
 
 export type VehicleId =
   | 'sedan' | 'hatchback' | 'suv' | 'minivan'
@@ -149,4 +150,9 @@ export function willItFit(boxes: Box[], vehicles: Vehicle[] = VEHICLES): WillItF
   const few = fits.filter(f => f.verdict === 'trips').sort((a, b) => a.trips - b.trips)[0]
   const best = one ?? few
   return { fits, recommended: best ? { vehicle: best.vehicle, trips: best.trips } : null }
+}
+
+// The vehicle for the load views (src/Load3D.tsx, src/LoadIso.tsx): the deck plus its cargo outline.
+export function vehicleView(v: Vehicle): ViewEquip {
+  return { ...vehicleDeck(v), cargo: { l: v.l, w: v.w, h: v.openTop ? v.h : v.loadH, openTop: v.openTop, wells: v.wells } }
 }

@@ -371,3 +371,18 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
   background: var(--fill); font-size: 12px; line-height: 1.35; white-space: pre-wrap; word-break: break-word;
   -webkit-user-select: text; user-select: text;
 }
+
+/* ---------- customer "Will it fit?" ---------- */
+.fit-note { margin: 2px 0 6px; font-size: 13px; font-weight: 600; color: #9A5B00; }
+.fit-rec { margin: 4px 0 8px; font-size: 15px; }
+.vehicle-chip { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 10px; min-width: 84px; flex: none; }
+.vehicle-chip .chip-sub { font-size: 11px; opacity: .8; }
+.vehicle-icon { display: block; }
+.chip.warn { color: #9A5B00; }
+.chip.on.warn { background: #9A5B00; border-color: #9A5B00; color: #fff; }
+.fit-verdict { margin: 6px 0; font-size: 15px; }
+.fit-verdict.wont { color: var(--destructive); }
+.fit-verdict.trips { color: #9A5B00; }
+.fit-problems { margin: 4px 0 8px; padding-left: 18px; font-size: 13px; }
+.fit-problems li { margin: 2px 0; }
+.fit-flag { margin: 4px 0; font-size: 13px; color: #9A5B00; }

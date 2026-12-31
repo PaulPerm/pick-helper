@@ -149,6 +149,23 @@ localStorage entries are migrated on load) because Safari can wipe localStorage 
 Pickup and Log show an Export CSV reminder when the last export is over 7 days old. The Stats tab
 (`trialStats`) summarises the field trial.
 
+### Customer "Will it fit?" (vehicles)
+
+Result screen → "Will it fit in a car?" (`src/WillItFit.tsx`, logic in `src/vehicles.ts`). The
+order's ITEMS (one box per item, no pallets) are packed into 10 vehicles with approx. cargo
+sizes: sedan, hatchback, SUV, minivan, pickups 5.5 / 6.5 / 8 ft, trailers 5x8 / 6x12, 16 ft box
+truck. A vehicle is a packer deck (`vehicleDeck`, reusing `src/pack.ts`), one unit per trip.
+Rules: every box must pass through the opening (upright items standing); skid lots (`s`, `os`)
+are a 48x40x40 loaded pallet that only fits pickups, trailers and the truck ("forklift loads
+it"); upright items never tip and a roof is a hard limit; thin long items (≤ 6 in thick, ≤ 26 in
+wide) may stick out 24 in past a dropped tailgate / trailer rear or 12 in with the front seat
+folded; pickups pack between the wheel wells (41 in) and wide items may ride over them; open tops
+are strapped to 48 in (pickups) / 72 in (trailers). Verdict per vehicle: Fits (1 trip) / Fits in
+N trips / Won't fit (items + why), and the smallest vehicle for one trip (else fewest trips).
+Payload is not checked. The view reuses Load3D / LoadIso with a cargo cutaway (`CargoView` in
+`src/loadLayout.ts`). The note "Estimate only. Measure your vehicle; box sizes come from listings
+and may differ." is always shown.
+
 ### Catalog enrichment (server, optional)
 
 Admin uploads a catalog CSV (lot, title, description, image) under Log → Catalog tools, then
@@ -208,12 +225,13 @@ All env vars are listed in `.env.example`.
 - **Real catalog descriptions** have not been tested; the sample catalog has titles and model numbers only.
 - **Equipment sizes and limits** in `src/equipment.ts` are placeholders (`TODO MEASURE`), as are
   the weight guesses in `RULES.weightLb`.
+- **Vehicle sizes** in `src/vehicles.ts` are rough planning numbers (the hatchback and box-truck
+  openings are guesses); "Will it fit?" was checked only in headless Chrome.
 - **Load view models** (U-boat, manual and electric jack in `src/Load3D.tsx`, 2D fallback in
   `src/LoadIso.tsx`) were checked only in headless Chrome, not on a phone.
 - **Multi-page PDF scan bug repro** is blocked until there's a PDF; auto-capture on a real
   multi-page sheet hasn't been verified.
 - **Not started:**
-  - "Will it fit?" Steps 2–3
   - hardening Phases 2–4
   - OCR accuracy Phases 2–4
   - scan-first Phase B (result screen)

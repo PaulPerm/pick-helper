@@ -12,7 +12,7 @@ import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Edges, Html, OrbitControls } from '@react-three/drei'
 import { JACK_PARTS, UCART_PARTS, type Equipment } from './equipment'
 import type { Box } from './fit'
-import { layoutScene, PERSON_IN, PERSON_R, type Placed, type ViewUnit } from './loadLayout'
+import { layoutScene, PERSON_IN, PERSON_R, type CargoView, type Placed, type ViewUnit } from './loadLayout'
 
 const S = 1 / 12        // inches -> scene units (feet)
 const CARDBOARD = ['#D8B88A', '#CDAE80', '#E2C79F']
@@ -86,11 +86,11 @@ function Controls({ extent, half, api, onZoom }: {
 // x/y/z in inches (z up) -> scene position (y up)
 const pos = (x: number, y: number, z: number): [number, number, number] => [x * S, z * S, y * S]
 
-function Slab({ x, y, z, l, w, h, color, edge }: { x: number; y: number; z: number; l: number; w: number; h: number; color: string; edge?: string }) {
+function Slab({ x, y, z, l, w, h, color, edge, opacity = 1 }: { x: number; y: number; z: number; l: number; w: number; h: number; color: string; edge?: string; opacity?: number }) {
   return (
     <mesh position={pos(x + l / 2, y + w / 2, z + h / 2)}>
       <boxGeometry args={[l * S, h * S, w * S]} />
-      <meshLambertMaterial color={color} />
+      <meshLambertMaterial color={color} transparent={opacity < 1} opacity={opacity} depthWrite={opacity >= 1} />
       {edge && <Edges color={edge} />}
     </mesh>
   )
@@ -234,6 +234,29 @@ function Jack({ equip }: { equip: Equipment }) {
 // A plain grey mannequin, 5'9" (PERSON_IN), facing the load (+y): head, neck, tapered torso,
 // arms at the sides, two legs and feet. Proportions from a standard adult figure.
 const SKIN = '#B4B4BA', LOWER = '#9D9DA4'
+// A vehicle's cargo space as a cutaway: the floor, the two far walls see-through, and the
+// outline of the space (open tops: the walls only). Pickups: wheel wells over the floor edges.
+// y0 = where the full width starts relative to the deck (pickup decks are the space between wells).
+function Cargo({ c, y0 }: { c: CargoView; y0: number }) {
+  const wallH = c.openTop ? Math.max(c.h, 6) : c.h
+  const outline = c.openTop ? wallH : c.h
+  return (
+    <group>
+      <Slab x={0} y={y0} z={-0.6} l={c.l} w={c.w} h={0.6} color="#C7C7CC" edge="#8E8E93" />
+      <Slab x={-0.6} y={y0} z={0} l={0.6} w={c.w} h={wallH} color="#AEB4BC" opacity={0.25} />
+      <Slab x={0} y={y0 - 0.6} z={0} l={c.l} w={0.6} h={wallH} color="#AEB4BC" opacity={0.25} />
+      {c.wells && [y0, y0 + c.w - (c.w - c.wells) / 2].map(y => (
+        <Slab key={y} x={c.l / 2 - 17} y={y} z={0} l={34} w={(c.w - c.wells!) / 2} h={10} color="#9A9DA1" edge="#5F6266" />
+      ))}
+      <mesh position={pos(c.l / 2, y0 + c.w / 2, outline / 2)}>
+        <boxGeometry args={[c.l * S, outline * S, c.w * S]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        <Edges color="#636366" />
+      </mesh>
+    </group>
+  )
+}
+
 function Capsule({ x, z0, z1, r, color = SKIN, tilt = 0 }: { x: number; z0: number; z1: number; r: number; color?: string; tilt?: number }) {
   return (
     <mesh position={pos(x, 0, (z0 + z1) / 2)} rotation={[0, 0, tilt]}>
@@ -338,7 +361,8 @@ export default function Load3D(props: Load3DProps) {
           {person && <Person x={scene.person.x} y={scene.person.y} />}
           {scene.units.map((u, i) => (
             <group key={i} position={pos(0, u.y, 0)} onClick={unitClick(i)}>
-              {u.equip.pallet ? <><Pallet l={u.equip.deck.l} w={u.equip.deck.w} /><Jack equip={u.equip} /></> : <UBoat equip={u.equip} />}
+              {u.equip.cargo ? <Cargo c={u.equip.cargo} y0={-u.equip.overhang.y0} />
+                : u.equip.pallet ? <><Pallet l={u.equip.deck.l} w={u.equip.deck.w} /><Jack equip={u.equip as Equipment} /></> : <UBoat equip={u.equip as Equipment} />}
               {selectedUnit === i && <Slab x={-1} y={-1} z={0} l={u.equip.deck.l + 2} w={u.equip.deck.w + 2} h={0.4} color="#0A84FF" />}
             </group>
           ))}

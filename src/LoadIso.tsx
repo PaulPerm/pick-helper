@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEven
 import ZoomButtons, { doubleTapper, ZOOM } from './ZoomButtons'
 import { JACK_PARTS, UCART_PARTS, type Equipment } from './equipment'
 import type { Box } from './fit'
-import { layoutScene, PERSON_IN, type Placed, type ViewUnit } from './loadLayout'
+import { layoutScene, PERSON_IN, type CargoView, type Placed, type ViewUnit } from './loadLayout'
 
 const C = Math.cos(Math.PI / 6), SN = 0.5
 // Viewed from the +x / +y corner: x and y run down-right and down-left, z up.
@@ -36,6 +36,24 @@ const BAD: Shade = { top: '#FFFFFF', side1: '#F4F4F4', side2: '#E9E9E9', stroke:
 const WOOD: Shade = { top: '#D6B57E', side1: '#C9A46B', side2: '#B48F57', stroke: '#8A6A3B' }
 const STEEL: Shade = { top: '#B7BABE', side1: '#9A9DA1', side2: '#86898D', stroke: '#5F6266' }
 const PERSON: Shade = { top: '#C4C4CA', side1: '#B4B4BA', side2: '#A2A2A8', stroke: '#8E8E93' }
+
+// A vehicle's cargo space: floor, the two far walls see-through, and the outline of the space.
+function CargoIso({ c, oy }: { c: CargoView; oy: number }) {
+  const H = c.openTop ? Math.max(c.h, 6) : c.h
+  const { l, w } = c
+  const line = (a: readonly [number, number], b: readonly [number, number]) =>
+    <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#636366" strokeWidth={0.8} strokeDasharray="3 2" />
+  return (
+    <g>
+      <IsoBox b={{ x: 0, y: oy, z: -0.6, l, w, h: 0.6 }} s={{ top: '#D1D1D6', side1: '#C7C7CC', side2: '#BDBDC2', stroke: '#8E8E93' }} />
+      <polygon points={pts([P(0, oy, 0), P(0, oy + w, 0), P(0, oy + w, H), P(0, oy, H)])} fill="#AEB4BC" opacity={0.25} stroke="#8E8E93" strokeWidth={0.6} />
+      <polygon points={pts([P(0, oy, 0), P(l, oy, 0), P(l, oy, H), P(0, oy, H)])} fill="#AEB4BC" opacity={0.25} stroke="#8E8E93" strokeWidth={0.6} />
+      {c.wells && [oy, oy + w - (w - c.wells) / 2].map(y => <IsoBox key={y} b={{ x: l / 2 - 17, y, z: 0, l: 34, w: (w - c.wells!) / 2, h: 10 }} s={STEEL} />)}
+      {line(P(l, oy, H), P(l, oy + w, H))}{line(P(0, oy + w, H), P(l, oy + w, H))}
+      {line(P(l, oy + w, 0), P(l, oy + w, H))}{line(P(l, oy, 0), P(l, oy, H))}{line(P(0, oy + w, 0), P(0, oy + w, H))}
+    </g>
+  )
+}
 
 function Equip({ equip, oy }: { equip: Equipment; oy: number }) {
   const { l, w, h } = equip.deck
@@ -124,7 +142,7 @@ export default function LoadIso(props: LoadIsoProps) {
       el: (
         <g key={`eq${i}`} onClick={() => { onSelect?.(null); onSelectUnit?.(selectedUnit === i ? null : i) }} style={{ cursor: 'pointer' }}>
           {selectedUnit === i && <polygon points={pts([P(-1, u.y - 1, 0), P(u.equip.deck.l + 1, u.y - 1, 0), P(u.equip.deck.l + 1, u.y + u.equip.deck.w + 1, 0), P(-1, u.y + u.equip.deck.w + 1, 0)])} fill="#0A84FF" opacity={0.35} />}
-          <Equip equip={u.equip} oy={u.y} />
+          {u.equip.cargo ? <CargoIso c={u.equip.cargo} oy={u.y - u.equip.overhang.y0} /> : <Equip equip={u.equip as Equipment} oy={u.y} />}
         </g>
       ),
     }))

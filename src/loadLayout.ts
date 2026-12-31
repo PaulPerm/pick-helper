@@ -1,18 +1,23 @@
 // Shared layout for the load views (Load3D = three.js, LoadIso = 2D SVG fallback), so both draw
 // the same scene: each unit (U-boat, pallet, electric jack) side by side on its own equipment.
 // Inches; x along a deck's length (x = 0 is the handle / jack end), y across, z up from the floor.
-import type { EquipId, Equipment } from './equipment'
+import type { EquipId } from './equipment'
 import type { Box } from './fit'
-import type { PackedBox } from './pack'
+import type { DeckSpec, PackedBox } from './pack'
+
+// A vehicle's cargo space (customer "Will it fit?"), drawn as a cutaway instead of equipment.
+// w is the full width; the deck may be narrower (pickup: between the wheel wells).
+export interface CargoView { l: number; w: number; h: number; openTop: boolean; wells?: number }
+export type ViewEquip = DeckSpec & { cargo?: CargoView }
 
 export const UNIT_GAP = 24   // inches between units shown side by side
 export const PERSON_IN = 69  // 5'9"
 export const PERSON_R = 7
 export const PERSON_GAP = 14 // between the person and the first unit
 
-export interface ViewUnit { equip: Equipment; boxes: PackedBox[] } // box coords relative to this unit's deck
+export interface ViewUnit { equip: ViewEquip; boxes: PackedBox[] } // box coords relative to this unit's deck
 export interface Placed { id: string; x: number; y: number; z: number; l: number; w: number; h: number; unit: number }
-export interface SceneUnit { equip: Equipment; y: number; base: number } // y = where its deck's y = 0 sits
+export interface SceneUnit { equip: ViewEquip; y: number; base: number } // y = where its deck's y = 0 sits
 
 export interface Scene {
   units: SceneUnit[]
@@ -26,6 +31,7 @@ export interface Scene {
 
 // Extra drawing room around a deck for the handle / jack head and its handle.
 export const EQUIP_EXTENT: Record<EquipId, { back: number; up: number }> = { ucart: { back: 2, up: 58 }, pallet: { back: 30, up: 48 }, heavy: { back: 36, up: 50 } }
+export const extentOf = (e: ViewEquip) => (e.cargo ? { back: 1, up: e.cargo.h } : EQUIP_EXTENT[e.id as EquipId] ?? { back: 0, up: 0 })
 
 export function layoutScene(units: ViewUnit[], unplaced: Box[], person: boolean): Scene {
   const placedUnits: SceneUnit[] = []
@@ -53,11 +59,11 @@ export function layoutScene(units: ViewUnit[], unplaced: Box[], person: boolean)
   const personAt = { x: (first?.deck.l ?? 48) / 2, y: -(first?.overhang.y0 ?? 0) - PERSON_GAP - PERSON_R }
   const all = [...boxes, ...outside]
   const bounds = {
-    minX: Math.min(0, ...units.map(u => -EQUIP_EXTENT[u.equip.id].back), ...all.map(b => b.x)),
+    minX: Math.min(0, ...units.map(u => -extentOf(u.equip).back), ...all.map(b => b.x)),
     maxX: Math.max(48, ...units.map(u => u.equip.deck.l), ...all.map(b => b.x + b.l)),
     minY: Math.min(person ? personAt.y - PERSON_R : 0, ...units.map((u, i) => placedUnits[i].y - u.equip.overhang.y0), ...all.map(b => b.y)),
     maxY: Math.max(end, ...all.map(b => b.y + b.w)),
-    maxZ: Math.max(person ? PERSON_IN : 0, ...placedUnits.map(u => u.base + EQUIP_EXTENT[u.equip.id].up), ...all.map(b => b.z + b.h)),
+    maxZ: Math.max(person ? PERSON_IN : 0, ...placedUnits.map(u => u.base + extentOf(u.equip).up), ...all.map(b => b.z + b.h)),
   }
   return { units: placedUnits, boxes, packed, outside, covered, person: personAt, bounds }
 }

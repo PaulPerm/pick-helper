@@ -15,6 +15,8 @@ import LotEditor, { type LotDraft } from './LotEditor'
 import Boundary from './Boundary'
 import LoadIso from './LoadIso'
 import ComboPicker from './ComboPicker'
+import WillItFit from './WillItFit'
+import type { CatalogDims } from './fit'
 import { comboEqual, comboLabel, type Combo, type ComboUnit } from './combo'
 import CatalogPanel from './CatalogPanel'
 import CatalogAdmin from './CatalogAdmin'
@@ -182,6 +184,7 @@ export default function App() {
   })
 
   const [showLoad, setShowLoad] = useState(false) // the full-screen load view
+  const [showFit, setShowFit] = useState(false)   // customer "Will it fit?" (vehicles)
   const [pullDown, setPullDown] = useState(0)     // swipe-down-to-close offset
   const sheetStart = useRef<number | null>(null)
   const [viewPick, setViewPick] = useState<number | null>(null) // candidate combo previewed in the load view
@@ -199,6 +202,11 @@ export default function App() {
     return out
   }, [lots, catalogs])
   const p = useMemo(() => plan(lots, overrides, catalogSizes), [lots, overrides, catalogSizes])
+  // Catalog box sizes for the customer vehicle check (confident ones only, as in the packer).
+  const catalogDims = useMemo<CatalogDims>(() => l => {
+    const c = catalogSizes[l.id]
+    return c?.dims ? { dims: c.dims, weightLb: c.weightLb, confidence: c.confidence } : undefined
+  }, [catalogSizes])
   const hasLots = lots.length > 0
 
   // The order packed on equipment (src/pack.ts). The plan already packed it on the recommended
@@ -379,7 +387,7 @@ export default function App() {
   const clearPickup = () => {
     setPages([]); setLots([]); setDismissed(new Set()); setLotPage({}); setChecks({})
     setOverrides({}); setPicked(new Set()); setCorrection(null); setRetake(null)
-    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false); setPicked3d(null); setViewPick(null); setPickedUnit(null)
+    setPaste(''); setPasteOpen(false); setNote(''); setScanMsg(''); setShowLoad(false); setShowFit(false); setPicked3d(null); setViewPick(null); setPickedUnit(null)
     setFixed(new Set()); scanMs.current = undefined
     setCorrected({}); setMissing({}); setScanDetails([])
   }
@@ -611,6 +619,14 @@ export default function App() {
         <div className="hero-reason">{p.reasons[0]}</div>
         {correction && <div className="hero-reason">You used: {comboLabel(correction)}</div>}
       </div>
+
+      <div className="group">
+        <button className="cell tappable" onClick={() => setShowFit(true)} aria-haspopup="dialog">
+          <span className="cell-body">Will it fit in a car? <span className="secondary">(customer)</span></span>
+          <span className="detail"><Chevron /></span>
+        </button>
+      </div>
+      {showFit && <WillItFit lots={lots} catalogDims={catalogDims} onClose={() => setShowFit(false)} />}
 
       {p.tier !== 'hand' && (
         <div className="group load-group">
