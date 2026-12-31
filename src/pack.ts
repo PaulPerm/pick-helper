@@ -10,7 +10,12 @@
 import { EQUIPMENT, TIP_RATIO, type Equipment } from './equipment.js'
 import type { Box } from './fit.js'
 
-export type DeckSpec = Equipment
+// What the packer packs onto: the picker's equipment, or a vehicle's cargo floor (src/vehicles.ts).
+export interface DeckSpec extends Omit<Equipment, 'id'> {
+  id: string
+  longOk?: (b: Box) => boolean // which items may overhang as "long" (vehicles: thin ones only)
+  ceiling?: boolean            // a roof: upright items may not pass maxStack either
+}
 export const PALLET: DeckSpec = EQUIPMENT.pallet
 
 export interface PackedBox {
@@ -43,7 +48,7 @@ interface Unit { layers: Layer[] }
 const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0))
 
 export function isLong(b: Box, deck: DeckSpec = PALLET): boolean {
-  if (!deck.allowLong || b.upright) return false
+  if (!deck.allowLong || b.upright || (deck.longOk && !deck.longOk(b))) return false
   return !!b.long || LONG_WORDS.test(b.title) || b.l > deck.deck.l + deck.overhang.x0 + deck.overhang.x1
 }
 
@@ -102,7 +107,7 @@ function packOrdered(boxes: Box[], deck: DeckSpec, longFirst: boolean, maxUnits:
       .map(o => ({ o, needsHandle: !b.upright && o[2] > TIP_RATIO * Math.min(o[0], o[1]) + 1e-9 }))
       .filter(({ needsHandle }) => !needsHandle || handle)
   }
-  const tallOk = (b: Box, z: number, h: number) => z + h <= deck.maxStack || (!!b.upright && z === 0)
+  const tallOk = (b: Box, z: number, h: number) => z + h <= deck.maxStack || (!!b.upright && z === 0 && !deck.ceiling)
   // How far a long item would overhang the ends, placed as it would be.
   const longOverhang = (l: number) => (handle ? l - L : (l - L) / 2)
 

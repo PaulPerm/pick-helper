@@ -1,4 +1,4 @@
-// "Will it fit?": estimate a box per lot and pack the boxes into a vehicle's cargo area.
+// Box estimates per lot (title sizes, rules, catalog dims) for the packer (src/pack.ts).
 // Pure logic, no UI. All sizes are inches. Estimates are rough by design.
 import { dimsInches, sizeLot, type Lot, type Size } from './engine.js'
 import { flatPack, knockdownEvidence, knockdownKind } from './knockdown.js'
@@ -17,7 +17,7 @@ export const FIT = {
   longThin: { match: /blinds?\b|shades?\b|curtain|\brod\b/i, cross: 6 },
   // Items that must stay upright (the packer never tips them). Hardware washers are excluded.
   upright: {
-    match: /\b(refrigerator|fridge|freezer|washer|water heater|this side up|paint|stain|primer|sealer|varnish)\b/i,
+    match: /\b(refrigerator|fridge|freezer|washer|water heater|generator|this side up|paint|stain|primer|sealer|varnish)\b/i,
     not: /\b(flat|lock|split|fender|rubber|nylon|steel|zinc|sealing|pressure)\s+washers?\b|\bwashers\b|stain(less)?\s*steel|stainless/i,
   },
   // Stair treads ship flat: 48 x 12 x 3 each; a "(2-Pack)" stacks them.
@@ -36,30 +36,14 @@ export const FIT = {
     thickness: 4,
     thinThickness: 3,
   },
+  // Garage doors ship as stacked sections: a box as long as the door is wide ("8x7" is in feet).
+  // approx.
+  garageDoor: { match: /garage door/i, defaultFt: 8, w: 21, h: 8 },
   // Artificial trees ship folded: box length ≈ this share of tree height, square cross-section.
   tree: { match: /christmas tree|\btree\b/i, lengthFactor: 0.5, minLength: 36, cross: 20 },
   // An item must sit at least this share of its base on the floor or on other boxes.
   minSupport: 0.6,
 }
-
-export interface Vehicle {
-  id: string
-  label: string
-  l: number   // length (front to back)
-  w: number   // width
-  h: number   // height
-  openTop?: boolean // pickup beds / trailers: h is a practical stacking limit, not a roof
-}
-
-// APPROXIMATE cargo areas. Real vehicles vary a lot; these are rough planning numbers only.
-export const VEHICLES: Vehicle[] = [
-  { id: 'sedan', label: 'Sedan trunk', l: 40, w: 36, h: 18 },
-  { id: 'suv', label: 'SUV (seats folded)', l: 64, w: 40, h: 30 },
-  { id: 'minivan', label: 'Minivan (seats folded)', l: 80, w: 48, h: 40 },
-  { id: 'pickup65', label: 'Pickup, 6.5 ft bed', l: 78, w: 50, h: 60, openTop: true },
-  { id: 'pickup8', label: 'Pickup, 8 ft bed', l: 96, w: 50, h: 60, openTop: true },
-  { id: 'trailer58', label: '5x8 trailer', l: 96, w: 60, h: 60, openTop: true },
-]
 
 // ---------- box estimate ----------
 
@@ -78,6 +62,7 @@ export interface Box {
   upright?: boolean   // never tip: its tallest side stays up (fridge, washer, paint...)
   noTop?: boolean     // nothing may be stacked on it (a heavy skid of tile, stone...)
   bundle?: { count: number; lots: string[]; name: string } // several identical items packed as one
+  skid?: boolean      // a loaded skid (customer vehicles: forklift only)
   note?: string       // how the box was estimated, when not obvious (e.g. assembled dims converted)
 }
 
@@ -119,6 +104,12 @@ export function estimateBox(lot: Lot): Box {
     return { ...box([FIT.tread.l, FIT.tread.w, FIT.tread.h * count], 'rule'), long: true }
   }
   if (FIT.highBay.match.test(text) && !dims.length) return box(FIT.highBay.dims, 'rule')
+  const gd = FIT.garageDoor
+  if (gd.match.test(text)) {
+    const ft = text.match(/\b(\d{1,2})\s*(?:ft\.?|'|feet)?\s*[x×]\s*\d{1,2}\b/i)?.[1]
+    const width = ft ? parseInt(ft, 10) : gd.defaultFt
+    return { ...box([width * 12, gd.w, gd.h], ft ? 'title' : 'rule'), note: `${width} ft garage door, boxed as sections` }
+  }
   // Shelving / racks / RTA furniture: the listed size is assembled; it ships flat.
   const kd = knockdownKind(text)
   if (kd === 'bulky') return { ...box(FIT.sizeClass.L, 'size-class'), note: 'ships bulky: generic large box' }
@@ -146,85 +137,6 @@ export function estimateBox(lot: Lot): Box {
   }
   return box(def, 'size-class')
 }
-
-// ---------- packing ----------
-
-export interface Placement { id: string; x: number; y: number; z: number; l: number; w: number; h: number }
-
-export interface PackResult {
-  fits: boolean
-  placements: Placement[]
-  unplaced: string[]   // box ids
-  tooBig: string[]     // box ids that can't fit this vehicle in any orientation
-  reason: string
-}
-
-// Can the box fit the empty cargo area in some orientation?
-export function fitsAlone(b: Box, v: Vehicle): boolean {
-  const bd = desc([b.l, b.w, b.h]), vd = desc([v.l, v.w, v.h])
-  return bd.every((d, i) => d <= vd[i])
-}
-
-const overlap1 = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0))
-
-function rotations(b: Box): [number, number, number][] {
-  const { l, w, h } = b
-  const all: [number, number, number][] = [[l, w, h], [w, l, h], [l, h, w], [h, l, w], [w, h, l], [h, w, l]]
-  const seen = new Set<string>()
-  return all
-    .filter(r => { const k = r.join('x'); return seen.has(k) ? false : (seen.add(k), true) })
-    .sort((a, b2) => a[2] - b2[2]) // lie flat first
-}
-
-// First-fit decreasing by volume, extreme-point placement, all 6 rotations.
-export function pack(boxes: Box[], v: Vehicle): PackResult {
-  const tooBig = boxes.filter(b => !fitsAlone(b, v))
-  const order = boxes.filter(b => fitsAlone(b, v)).sort((a, b) => b.l * b.w * b.h - a.l * a.w * a.h)
-  const placed: Placement[] = []
-  const unplaced: string[] = tooBig.map(b => b.id)
-  let points: [number, number, number][] = [[0, 0, 0]]
-
-  const canPlace = (x: number, y: number, z: number, l: number, w: number, h: number) => {
-    if (x + l > v.l || y + w > v.w || z + h > v.h) return false
-    for (const p of placed) {
-      if (overlap1(x, x + l, p.x, p.x + p.l) > 0 && overlap1(y, y + w, p.y, p.y + p.w) > 0 && overlap1(z, z + h, p.z, p.z + p.h) > 0) return false
-    }
-    if (z === 0) return true
-    let support = 0
-    for (const p of placed) {
-      if (p.z + p.h === z) support += overlap1(x, x + l, p.x, p.x + p.l) * overlap1(y, y + w, p.y, p.y + p.w)
-    }
-    return support >= FIT.minSupport * l * w
-  }
-
-  for (const b of order) {
-    // Prefer low, then toward the back (x), then one side (y).
-    points.sort((a, c) => a[2] - c[2] || a[0] - c[0] || a[1] - c[1])
-    let done = false
-    for (const [x, y, z] of points) {
-      for (const [l, w, h] of rotations(b)) {
-        if (!canPlace(x, y, z, l, w, h)) continue
-        placed.push({ id: b.id, x, y, z, l, w, h })
-        points = points.filter(p => !(p[0] === x && p[1] === y && p[2] === z))
-        points.push([x + l, y, z], [x, y + w, z], [x, y, z + h])
-        done = true
-        break
-      }
-      if (done) break
-    }
-    if (!done) unplaced.push(b.id)
-  }
-
-  let reason = ''
-  if (tooBig.length) {
-    reason = `${tooBig.map(b => `${b.id} (${short(b.title)})`).join(', ')} ${tooBig.length === 1 ? 'is' : 'are'} too big for ${v.label}`
-  } else if (unplaced.length) {
-    reason = `Not enough room in ${v.label} for ${unplaced.length} item${unplaced.length === 1 ? '' : 's'}: ${unplaced.join(', ')}`
-  }
-  return { fits: unplaced.length === 0, placements: placed, unplaced, tooBig: tooBig.map(b => b.id), reason }
-}
-
-const short = (t: string) => (t.length > 40 ? t.slice(0, 39) + '…' : t) || 'no title'
 
 // Picker equipment (U-boat cart, pallet jacks) lives in src/equipment.ts.
 
@@ -288,8 +200,3 @@ function bundleName(title: string): string {
   return /^\d/.test(brand) || brand.toLowerCase() === tool ? tool : `${brand} ${tool}`
 }
 
-// Smallest vehicle (by cargo volume) that fits everything, or null if none does.
-export function smallestVehicleThatFits(boxes: Box[], vehicles: Vehicle[] = VEHICLES): Vehicle | null {
-  const bySize = [...vehicles].sort((a, b) => a.l * a.w * a.h - b.l * b.w * b.h)
-  return bySize.find(v => pack(boxes, v).fits) ?? null
-}
