@@ -22,6 +22,8 @@ const ICON: Record<Vehicle['icon'], { d: string; wheels: number[] }> = {
   pickup: { d: 'M2 11h24v2H2zM2 11V8h13M15 11V5h6l4 6', wheels: [7, 21] },
   trailer: { d: 'M2 6h18v6H2zM20 10h6', wheels: [11] },
   truck: { d: 'M2 3h17v9H2zM19 6h4l3 5v1h-7z', wheels: [7, 22] },
+  cargovan: { d: 'M2 11h24v2H2zM2 11V4h17l6 5v2', wheels: [7, 21] },
+  enclosed: { d: 'M2 3h17v9H2zM19 9h7', wheels: [11] },
 }
 function VehicleIcon({ kind }: { kind: Vehicle['icon'] }) {
   const i = ICON[kind]

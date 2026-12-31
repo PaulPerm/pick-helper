@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseLots } from './engine'
 import { estimateBox, type Box } from './fit'
-import { customerBoxes, fitVehicle, SKID_NOTE, throughOpening, VEHICLES, willItFit, type VehicleId } from './vehicles'
+import { BED_COVER_H, customerBoxes, fitRig, fitVehicle, rigLabel, SKID_NOTE, smallestRig, throughOpening, VEHICLES, willItFit, type VehicleId } from './vehicles'
 
 const V = (id: VehicleId) => VEHICLES.find(v => v.id === id)!
 const order = (s: string) => customerBoxes(parseLots(s)).boxes
@@ -36,7 +36,7 @@ const BIG_ORDER = `64pp Eclipse Blackout Eyeshade
 
 describe('vehicles (approx.)', () => {
   it('are listed smallest first, each with an opening rule', () => {
-    expect(VEHICLES.map(v => v.id)).toEqual(['sedan', 'hatchback', 'suv', 'minivan', 'pickup55', 'pickup65', 'pickup8', 'trailer58', 'trailer612', 'boxtruck16'])
+    expect(VEHICLES.map(v => v.id)).toEqual(['sedan', 'hatchback', 'suv', 'minivan', 'pickup55', 'pickup65', 'pickup8', 'trailer58', 'trailer612', 'van', 'boxtruck16'])
     expect(V('sedan').opening).toEqual({ w: 40, h: 20 })
     expect(V('pickup8').opening).toBeNull() // open top
   })
@@ -66,10 +66,10 @@ describe('Will it fit?', () => {
     expect(willItFit(tv).recommended?.vehicle.id).toBe('suv')
   })
 
-  it('8x7 garage door -> only an 8 ft pickup bed, a trailer (or the box truck)', () => {
+  it('8x7 garage door -> only an 8 ft pickup bed, a trailer (or a cargo van / box truck)', () => {
     const b = order('1300 Clopay 8x7 Garage Door')
     expect(b[0]).toMatchObject({ l: 96, w: 21, h: 8 })
-    expect(fitsIn(b)).toEqual(['pickup8', 'trailer58', 'trailer612', 'boxtruck16'])
+    expect(fitsIn(b)).toEqual(['pickup8', 'trailer58', 'trailer612', 'van', 'boxtruck16'])
     expect(willItFit(b).recommended?.vehicle.id).toBe('pickup8')
   })
 
@@ -123,5 +123,78 @@ describe('Will it fit?', () => {
 
   it('garage door estimate reads the width in feet', () => {
     expect(estimateBox(parseLots('1 Clopay 9 ft. x 7 ft. Garage Door')[0])).toMatchObject({ l: 108 })
+  })
+})
+
+describe('combos: vehicle + trailer + roof rack', () => {
+  const tools = '170t DEWALT 20V Cordless Drill\n171t Milwaukee M18 Impact Driver'
+
+  it('sedan only + 2 small tools -> fits in one trip', () => {
+    const r = fitRig(order(tools), { vehicle: 'sedan' })
+    expect(r).toMatchObject({ verdict: 'fits', text: 'Fits in one trip' })
+    expect(r.trips[0].map(t => t.carrier.kind)).toEqual(['vehicle'])
+  })
+
+  it('SUV + enclosed 5x8: the 8x7 garage door is listed as won\'t fit', () => {
+    const b = order(`${tools}\n1300 Clopay 8x7 Garage Door`)
+    const r = fitRig(b, { vehicle: 'suv', trailer: 'enc58' })
+    expect(r.verdict).toBe('wont')
+    expect(r.problems.map(p => p.id)).toEqual(['1300'])
+    expect(r.text).toBe('These items won’t fit: 1300')
+    // the door that a box can't get through is named
+    const tall = box('crate', 60, 58, 58)
+    expect(fitRig([tall], { vehicle: 'suv', trailer: 'enc58' }).problems[0].why).toMatch(/trailer door/)
+  })
+
+  it('pickup 8 ft + open 6x12: the big 24-item order fits in one trip; a skid rides the trailer, flagged forklift', () => {
+    const b = order(`${BIG_ORDER}\n1530os Skid of Valeria White 16x32 Marble-Look Porcelain Tile`)
+    const r = fitRig(b, { vehicle: 'pickup8', trailer: 'open612' })
+    expect(r.problems).toEqual([])
+    expect(r.trips).toHaveLength(1)
+    expect(r.text).toBe('Fits in one trip')
+    expect(r.notes).toContain(SKID_NOTE)
+    const all = r.trips[0].flatMap(t => t.pack.boxes.map(p => p.id))
+    expect(new Set(all).size).toBe(b.length)
+    // both carry part of the load; the skid is in a carrier a forklift can load
+    expect(r.trips[0].map(t => t.carrier.kind).sort()).toEqual(['trailer', 'vehicle'])
+    expect(r.trips[0].find(t => t.pack.boxes.some(p => p.id === '1530os'))!.carrier.vehicle.skids).toBe(true)
+  })
+
+  it('pickup with a bed cover: tall items move to the trailer, or are listed as won\'t fit', () => {
+    const fridge = order('1400 Frigidaire 18 cu. ft. Top Freezer Refrigerator 66 in. x 30 in. x 29 in.')
+    const covered = fitRig(fridge, { vehicle: 'pickup65', bedCover: true })
+    expect(covered.verdict).toBe('wont')
+    expect(covered.problems[0].why).toMatch(/upright|opening|space/)
+    const withTrailer = fitRig(fridge, { vehicle: 'pickup65', bedCover: true, trailer: 'open58' })
+    expect(withTrailer.verdict).toBe('fits')
+    expect(withTrailer.trips[0][0].carrier.kind).toBe('trailer')
+    // the cover also takes away the tailgate-down length
+    const tv = [box('1255', 73, 24, 4)]
+    expect(fitRig(tv, { vehicle: 'pickup55' }).verdict).toBe('fits')            // 67 + tailgate
+    expect(fitRig(tv, { vehicle: 'pickup55', bedCover: true }).verdict).toBe('wont')
+    expect(fitRig([box('tall', 30, 20, 24)], { vehicle: 'pickup55', bedCover: true }).problems[0]?.why).toBeUndefined() // lies down under 20 in
+    expect(BED_COVER_H).toBe(20)
+  })
+
+  it('roof rack takes long light items only (up to 80 lb)', () => {
+    const trim = box('trim', 96, 6, 3, { weightLb: 20 })
+    const r = fitRig([trim], { vehicle: 'sedan', roofRack: true })
+    expect(r.verdict).toBe('fits')
+    expect(r.trips[0][0].carrier.kind).toBe('rack')
+    expect(fitRig([trim], { vehicle: 'sedan' }).verdict).toBe('wont')
+    expect(fitRig([box('heavy', 96, 6, 3, { weightLb: 120 })], { vehicle: 'sedan', roofRack: true, helper: true }).verdict).toBe('wont')
+  })
+
+  it('items over 50 lb need a helper', () => {
+    const heavy = [box('safe', 20, 18, 16, { weightLb: 95 })]
+    expect(fitRig(heavy, { vehicle: 'suv' }).problems[0].why).toMatch(/helper/)
+    expect(fitRig(heavy, { vehicle: 'suv', helper: true }).verdict).toBe('fits')
+  })
+
+  it('suggests the smallest combo that takes everything in one trip', () => {
+    expect(smallestRig(order(tools))).toMatchObject({ vehicle: 'sedan', trailer: null })
+    const r = smallestRig(order(BIG_ORDER))!
+    expect(fitRig(order(BIG_ORDER), r).verdict).toBe('fits')
+    console.log('big order smallest combo:', rigLabel(r))
   })
 })

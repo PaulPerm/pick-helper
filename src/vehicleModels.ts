@@ -38,6 +38,7 @@ const STYLE: Record<VehicleId, { floorH: number; r: number }> = {
   sedan: { floorH: 26, r: 13 }, hatchback: { floorH: 25, r: 13 }, suv: { floorH: 30, r: 15 }, minivan: { floorH: 22, r: 14 },
   pickup55: { floorH: 34, r: 16 }, pickup65: { floorH: 34, r: 16 }, pickup8: { floorH: 34, r: 16 },
   trailer58: { floorH: 20, r: 11 }, trailer612: { floorH: 20, r: 12 }, boxtruck16: { floorH: 42, r: 17 },
+  van: { floorH: 22, r: 15 }, enc48: { floorH: 18, r: 11 }, enc58: { floorH: 18, r: 11 }, enc612: { floorH: 20, r: 12 },
 }
 const TIRE_W = 8
 const PERSON_CLEAR = 22
@@ -131,7 +132,7 @@ export function vehicleModel(v: Vehicle, opts: ModelOpts = {}): VehicleModel {
     cab(-2, by0, by1, v.h + 30, v.h + 8, 60, 40)
     wheelPair(ax, by0 + 1, by1 - 1)
     wheelPair(-2 - 60 - 12, by0 + 1, by1 - 1)
-  } else if (v.id.startsWith('trailer')) {
+  } else if (v.id.startsWith('trailer') || v.id.startsWith('enc')) {
     // Faces -x: the tongue and coupler ahead of x = 0; the ramp gate at x = l, folded down.
     add({ kind: 'box', mat: 'deck', x: 0, y: cy0, z: -3, l: v.l, w: v.w, h: 3 })
     const railH = 14
@@ -151,6 +152,13 @@ export function vehicleModel(v: Vehicle, opts: ModelOpts = {}): VehicleModel {
     const ramp = floorH / Math.sin((30 * Math.PI) / 180)
     add({ kind: 'plate', mat: 'deck', a: [v.l, -1.5], b: [v.l + ramp * Math.cos((30 * Math.PI) / 180), ground + 0.8], y0: cy0, y1: cy1, t: 1.5 })
     for (const y of [cy0 - 0.5, cy1 - 1]) add({ kind: 'box', mat: 'tail', x: v.l - 2, y, z: -3, l: 2, w: 1.5, h: 2.5 })
+    if (v.id.startsWith('enc')) { // enclosed: a see-through box body over the deck
+      enclosed = true
+      add({ kind: 'box', mat: 'shell', x: -2, y: cy0 - 2, z: 0, l: v.l + 2, w: 2, h: v.h + 2 })
+      add({ kind: 'box', mat: 'shell', x: -2, y: cy1, z: 0, l: v.l + 2, w: 2, h: v.h + 2 })
+      add({ kind: 'box', mat: 'shell', x: -2, y: cy0, z: 0, l: 2, w: v.w, h: v.h })
+      add({ kind: 'box', mat: 'shell', x: -2, y: cy0 - 2, z: v.h, l: v.l + 2, w: v.w + 4, h: 2 })
+    }
   } else {
     // Box truck. Faces -x: the cab ahead of the box; the roll-up door at x = l rolled up.
     enclosed = true
