@@ -9,7 +9,7 @@ const inside = (b: { x0: number; x1: number; y0: number; y1: number; z0: number;
   b.x0 >= o.x0 - 1e-6 && b.x1 <= o.x1 + 1e-6 && b.y0 >= o.y0 - 1e-6 && b.y1 <= o.y1 + 1e-6 && b.z0 >= o.z0 - 1e-6 && b.z1 <= o.z1 + 1e-6
 
 describe('vehicle models', () => {
-  for (const v of VEHICLES) {
+  for (const v of [...VEHICLES, ...ENCLOSED]) {
     it(`${v.label}: cargo bounds are exactly the vehicles.ts dims, inside the model, wheels on the ground`, () => {
       const m = vehicleModel(v)
       const c = m.cargo
@@ -18,8 +18,11 @@ describe('vehicle models', () => {
       expect(c.y0).toBe(-(v.wells ? (v.w - v.wells) / 2 : 0)) // pickups: the deck is between the wheel wells
       expect(inside({ ...c, z1: c.z1 }, m.bounds)).toBe(true)
       expect(m.bounds.z0).toBeCloseTo(-m.floorH, 5) // tires touch the ground
-      const tires = m.parts.filter(p => p.kind === 'cyl' && p.mat === 'tire')
-      expect(tires.length).toBe(v.id.startsWith('trailer') ? 2 : 4) // trailers: one axle
+      const tires = m.parts.filter(p => p.mat === 'tire')
+      expect(tires.length).toBe(/^(trailer|enc)/.test(v.id) ? 2 : 4) // trailers: one axle
+      expect(tires.every(p => p.kind === 'torus')).toBe(true)
+      // 5-spoke rims
+      expect(m.parts.filter(p => p.kind === 'beam' && p.mat === 'rim').length).toBe(tires.length * 5)
       // the view puts the cargo floor at the model's floor height, and draws the whole model
       const view = vehicleView(v)
       expect(view.deck.h).toBe(m.floorH)
@@ -28,7 +31,8 @@ describe('vehicle models', () => {
   }
 
   it('enclosed bodies are see-through; pickups and trailers are open', () => {
-    for (const id of ['sedan', 'hatchback', 'suv', 'minivan', 'boxtruck16']) expect(vehicleModel(V(id)).enclosed, id).toBe(true)
+    for (const id of ['sedan', 'hatchback', 'suv', 'minivan', 'van', 'boxtruck16']) expect(vehicleModel(V(id)).enclosed, id).toBe(true)
+    for (const v of ENCLOSED) expect(vehicleModel(v).enclosed, v.id).toBe(true)
     for (const id of ['pickup55', 'pickup8', 'trailer58', 'trailer612']) expect(vehicleModel(V(id)).enclosed, id).toBe(false)
   })
 

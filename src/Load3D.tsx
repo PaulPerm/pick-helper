@@ -356,8 +356,9 @@ export default function Load3D(props: Load3DProps) {
       <Canvas orthographic frameloop="demand" dpr={[1, 2]} camera={{ position: [10, 8, 10], zoom: 40, near: -500, far: 500 }}
         onPointerMissed={() => { onSelect?.(null); onSelectUnit?.(null) }}>
         <Controls extent={extent} half={half} api={api} onZoom={z => setZoom(Math.round(z * 100) / 100)} />
-        <ambientLight intensity={1.5} />
-        <directionalLight position={[4, 10, 6]} intensity={1.3} />
+        <ambientLight intensity={1.1} />
+        <hemisphereLight args={['#FFFFFF', '#B9BCC2', 0.9]} />
+        <directionalLight position={[4, 10, 6]} intensity={1.6} />
         <group position={pos(-(minX + spanX / 2), -(minY + spanY / 2), -maxZ / 2)}>
           {person && <Person x={scene.person.x} y={scene.person.y} />}
           {scene.units.map((u, i) => (

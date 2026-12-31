@@ -151,25 +151,36 @@ Pickup and Log show an Export CSV reminder when the last export is over 7 days o
 
 ### Customer "Will it fit?" (vehicles)
 
-Result screen → "Will it fit in a car?" (`src/WillItFit.tsx`, logic in `src/vehicles.ts`). The
-order's ITEMS (one box per item, no pallets) are packed into 10 vehicles with approx. cargo
-sizes: sedan, hatchback, SUV, minivan, pickups 5.5 / 6.5 / 8 ft, trailers 5x8 / 6x12, 16 ft box
-truck. A vehicle is a packer deck (`vehicleDeck`, reusing `src/pack.ts`), one unit per trip.
-Rules: every box must pass through the opening (upright items standing); skid lots (`s`, `os`)
-are a 48x40x40 loaded pallet that only fits pickups, trailers and the truck ("forklift loads
-it"); upright items never tip and a roof is a hard limit; thin long items (≤ 6 in thick, ≤ 26 in
-wide) may stick out 24 in past a dropped tailgate / trailer rear or 12 in with the front seat
-folded; pickups pack between the wheel wells (41 in) and wide items may ride over them; open tops
-are strapped to 48 in (pickups) / 72 in (trailers). Verdict per vehicle: Fits (1 trip) / Fits in
-N trips / Won't fit (items + why), and the smallest vehicle for one trip (else fewest trips).
-Payload is not checked. The view draws a generic low-poly model of each vehicle
-(`src/vehicleModels.ts`: pure part lists built from the cargo dims, in the packer's deck frame so
-the cargo box lines up exactly; cars face +x so long items reach between the seats). `Load3D`
-merges the parts into one mesh per material (`src/VehicleMesh.tsx`); enclosed bodies are 25%
-see-through, hatch / trunk / liftgate open, a pickup's tailgate down when used, the trailer ramp
-down, the box truck's door rolled up. The 2D fallback is a side profile (`src/VehicleSide.tsx`).
-The note "Estimate only. Measure your vehicle; box sizes come from listings
-and may differ." is always shown.
+`#/fit` (`src/FitPage.tsx`, also from the result screen with that pickup's lots; a customer can
+type lot numbers, titled from downloaded catalogs): "What are you bringing?" checklist, remembered
+in localStorage (`fit-rig:v1`): one vehicle (sedan, hatchback, SUV, minivan, pickup 5.5 / 6.5 / 8
+ft with a bed cover toggle, cargo van, 16 ft box truck), an optional trailer (open utility 5x8 /
+6x12, enclosed cargo 4x8 / 5x8 / 6x12), roof rack, "I'll bring a helper". All sizes approx., in
+`src/vehicles.ts`.
+
+`fitRig` packs the ITEMS (one box per item, no pallets) across the rig, trip by trip, reusing
+`src/pack.ts` (each carrier is a packer deck): small items in the vehicle first, big / long /
+heavy ones (> 40 in, > 4 ft³, > 50 lb, skids) in the trailer first, long light items (≥ 48 in,
+thin, ≤ 80 lb) on the roof rack last. Rules: every box must pass through the opening (enclosed
+trailers: rear door 46x46 / 56x56 / 68x66); skid lots (`s`, `os`) are a 48x40x40 loaded pallet
+for pickups, open trailers and the truck only ("forklift loads it"); upright items never tip; thin
+long items may stick out past a dropped tailgate (24 in) or a folded front seat (12 in); a bed
+cover limits the bed to 20 in and removes the tailgate length and forklift loading; items over
+50 lb need a helper. Verdict: "Fits in one trip" / "Fits in N trips" / "These items won't fit: …";
+`smallestRig` suggests the smallest combo for one trip. Payload is not checked. (`fitVehicle` /
+`willItFit` are the older single-vehicle checks, kept for tests.)
+
+Models (`src/vehicleModels.ts`, pure part lists, tested without three.js): bevelled side-profile
+extrusions with rounded corners and wheel arches cut in, torus tires with 5-spoke rims, light
+strips, door lines, black bumpers, mirrors; built from the cargo dims in the packer's deck frame
+so the cargo box lines up exactly (cars face +x so long items reach between the seats). Enclosed
+bodies (cars, van, box truck, enclosed trailers) are 25% see-through; liftgate / trunk / rear doors
+/ ramp door open; a pickup's tailgate is down when used. `rigScene` hitches the trailer behind the
+vehicle (ball and coupler, small gap; mirrored for cars) and puts the rack on the roof; `rigViews`
+moves each trip's boxes into that frame. `src/VehicleMesh.tsx` merges the parts into one mesh per
+material (silver MeshStandardMaterial paint, tinted MeshPhysicalMaterial glass, contact shadow
+rendered once); `src/VehicleSide.tsx` is the 2D side-profile fallback. The note "Estimate only.
+Measure your vehicle; box sizes come from listings and may differ." is always shown.
 
 ### Catalog enrichment (server, optional)
 
@@ -230,8 +241,9 @@ All env vars are listed in `.env.example`.
 - **Real catalog descriptions** have not been tested; the sample catalog has titles and model numbers only.
 - **Equipment sizes and limits** in `src/equipment.ts` are placeholders (`TODO MEASURE`), as are
   the weight guesses in `RULES.weightLb`.
-- **Vehicle sizes** in `src/vehicles.ts` are rough planning numbers (the hatchback and box-truck
-  openings are guesses); "Will it fit?" was checked only in headless Chrome.
+- **Vehicle and trailer sizes** in `src/vehicles.ts` are rough planning numbers (hatchback, box-truck
+  and van openings are guesses); "Will it fit?" was checked only in headless Chrome, not on an
+  iPhone (smoothness with the physical glass / contact shadow is unmeasured).
 - **Load view models** (U-boat, manual and electric jack in `src/Load3D.tsx`, 2D fallback in
   `src/LoadIso.tsx`) were checked only in headless Chrome, not on a phone.
 - **Multi-page PDF scan bug repro** is blocked until there's a PDF; auto-capture on a real

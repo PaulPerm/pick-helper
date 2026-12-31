@@ -10,7 +10,7 @@ import { PERSON_IN } from './loadLayout'
 import type { Mat, Part, VehicleModel } from './vehicleModels'
 
 const FILL: Record<Mat, string> = {
-  paint: '#E5E5EA', shell: '#E5E5EA', glass: '#2C3A47', tire: '#1E1E21', rim: '#B7BABE', metal: '#8E8E93', deck: '#A2A2A8', head: '#FFF7D6', tail: '#D70015', trim: '#2A2A2D',
+  paint: '#DADDE2', shell: '#E4E6EA', glass: '#2C3A47', tire: '#1E1E21', rim: '#B7BABE', metal: '#8E8E93', deck: '#A2A2A8', head: '#FFF7D6', tail: '#D70015', trim: '#2A2A2D',
 }
 const ROW_GAP = 30
 
@@ -22,6 +22,7 @@ function PartSvg({ p, floorH, enclosed, near }: { p: Part; floorH: number; enclo
   if (p.kind === 'profile') return <polygon points={p.points.map(([x, z]) => `${x},${Y(z)}`).join(' ')} {...style} />
   if (p.kind === 'plate') return <line x1={p.a[0]} y1={Y(p.a[1])} x2={p.b[0]} y2={Y(p.b[1])} stroke={FILL[p.mat]} strokeOpacity={see ? 0.4 : 1} strokeWidth={Math.max(1.5, p.t)} strokeLinecap="round" />
   if (p.kind === 'beam') return <line x1={p.a[0]} y1={Y(p.a[2])} x2={p.b[0]} y2={Y(p.b[2])} stroke={FILL[p.mat]} strokeWidth={p.t} strokeLinecap="round" />
+  if (p.kind === 'plan') { const xs = p.points.map(q => q[0]); return <rect x={Math.min(...xs)} y={Y(p.z1)} width={Math.max(...xs) - Math.min(...xs)} height={p.z1 - p.z0} {...style} /> }
   if (p.kind === 'torus') return <circle cx={p.x} cy={Y(p.z)} r={p.r - p.t / 2} fill="none" stroke={FILL[p.mat]} strokeWidth={p.t} />
   if (p.half) return <path d={`M${p.x - p.r},${Y(p.z)} A${p.r},${p.r} 0 0 1 ${p.x + p.r},${Y(p.z)}`} fill="none" stroke={FILL[p.mat]} strokeWidth={2} />
   return <circle cx={p.x} cy={Y(p.z)} r={p.r} {...style} fillOpacity={1} />
@@ -79,7 +80,7 @@ export default function VehicleSide({ units, unplaced, label, selected, onSelect
         onClick={e => { if (e.target === e.currentTarget) onSelect?.(null) }}>
         {rows.map(({ u, m }, i) => {
           const cargoMid = (m.cargo.y0 + m.cargo.y1) / 2
-          const yc = (p: Part) => (p.kind === 'box' ? p.y + p.w / 2 : p.kind === 'beam' ? (p.a[1] + p.b[1]) / 2 : p.kind === 'torus' ? p.y : (p.y0 + p.y1) / 2)
+          const yc = (p: Part) => (p.kind === 'box' ? p.y + p.w / 2 : p.kind === 'beam' ? (p.a[1] + p.b[1]) / 2 : p.kind === 'torus' ? p.y : p.kind === 'plan' ? p.points.reduce((a, q) => a + q[1], 0) / p.points.length : (p.y0 + p.y1) / 2)
           const far = m.parts.filter(p => yc(p) >= cargoMid).sort((a, b) => yc(b) - yc(a))
           const near = m.parts.filter(p => yc(p) < cargoMid).sort((a, b) => yc(b) - yc(a))
           const boxes = [...u.boxes].sort((a, b) => b.y - a.y)
