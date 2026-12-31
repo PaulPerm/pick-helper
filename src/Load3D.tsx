@@ -6,6 +6,7 @@
 // row past the last unit. Drag to rotate; tap a box to name it. Layout shared with LoadIso.tsx.
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ZoomButtons, { doubleTapper, ZOOM } from './ZoomButtons'
+import VehicleMesh from './VehicleMesh'
 import { BoxGeometry, CanvasTexture, EdgesGeometry, Quaternion, RepeatWrapping, TOUCH, Vector3, type LineSegments } from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
@@ -361,9 +362,10 @@ export default function Load3D(props: Load3DProps) {
           {person && <Person x={scene.person.x} y={scene.person.y} />}
           {scene.units.map((u, i) => (
             <group key={i} position={pos(0, u.y, 0)} onClick={unitClick(i)}>
-              {u.equip.cargo ? <Cargo c={u.equip.cargo} y0={-u.equip.overhang.y0} />
+              {u.equip.cargo?.model ? <VehicleMesh model={u.equip.cargo.model} base={u.base} cargoH={u.equip.cargo.h} />
+                : u.equip.cargo ? <Cargo c={u.equip.cargo} y0={-u.equip.overhang.y0} />
                 : u.equip.pallet ? <><Pallet l={u.equip.deck.l} w={u.equip.deck.w} /><Jack equip={u.equip as Equipment} /></> : <UBoat equip={u.equip as Equipment} />}
-              {selectedUnit === i && <Slab x={-1} y={-1} z={0} l={u.equip.deck.l + 2} w={u.equip.deck.w + 2} h={0.4} color="#0A84FF" />}
+              {selectedUnit === i && !u.equip.cargo && <Slab x={-1} y={-1} z={0} l={u.equip.deck.l + 2} w={u.equip.deck.w + 2} h={0.4} color="#0A84FF" />}
             </group>
           ))}
           {scene.boxes.map((b, i) => {

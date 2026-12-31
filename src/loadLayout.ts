@@ -4,11 +4,14 @@
 import type { EquipId } from './equipment'
 import type { Box } from './fit'
 import type { DeckSpec, PackedBox } from './pack'
+import type { VehicleModel } from './vehicleModels'
 
 // A vehicle's cargo space (customer "Will it fit?"), drawn as a cutaway instead of equipment.
 // w is the full width; the deck may be narrower (pickup: between the wheel wells).
-export interface CargoView { l: number; w: number; h: number; openTop: boolean; wells?: number }
-export type ViewEquip = DeckSpec & { cargo?: CargoView }
+export interface CargoView { l: number; w: number; h: number; openTop: boolean; wells?: number; model?: VehicleModel }
+// extent: what the unit draws, relative to its deck (z from the ground), when it's more than the deck
+// person: where the scale person stands, relative to the deck (vehicles: at the loading end)
+export type ViewEquip = DeckSpec & { cargo?: CargoView; extent?: { x0: number; x1: number; y0: number; y1: number; z1: number }; person?: { x: number; y: number } }
 
 export const UNIT_GAP = 24   // inches between units shown side by side
 export const PERSON_IN = 69  // 5'9"
@@ -33,13 +36,22 @@ export interface Scene {
 export const EQUIP_EXTENT: Record<EquipId, { back: number; up: number }> = { ucart: { back: 2, up: 58 }, pallet: { back: 30, up: 48 }, heavy: { back: 36, up: 50 } }
 export const extentOf = (e: ViewEquip) => (e.cargo ? { back: 1, up: e.cargo.h } : EQUIP_EXTENT[e.id as EquipId] ?? { back: 0, up: 0 })
 
+// What a unit draws, relative to its deck (z from the floor): its deck and overhangs plus its
+// handle / jack, or a vehicle model's extent.
+export function unitExtent(e: ViewEquip) {
+  if (e.extent) return e.extent
+  const x = extentOf(e)
+  return { x0: -x.back, x1: e.deck.l, y0: -e.overhang.y0, y1: e.deck.w + e.overhang.y1, z1: e.deck.h + x.up }
+}
+
 export function layoutScene(units: ViewUnit[], unplaced: Box[], person: boolean): Scene {
   const placedUnits: SceneUnit[] = []
   let y = 0
   for (const u of units) {
-    y += u.equip.overhang.y0
+    const e = unitExtent(u.equip)
+    y -= e.y0
     placedUnits.push({ equip: u.equip, y, base: u.equip.deck.h })
-    y += u.equip.deck.w + u.equip.overhang.y1 + UNIT_GAP
+    y += e.y1 + UNIT_GAP
   }
   const end = units.length ? y - UNIT_GAP : 0
   const boxes: Placed[] = units.flatMap((u, i) => u.boxes.map(b => ({
@@ -56,14 +68,15 @@ export function layoutScene(units: ViewUnit[], unplaced: Box[], person: boolean)
 
   // The person stands beside the first unit, off its near long side.
   const first = units[0]?.equip
-  const personAt = { x: (first?.deck.l ?? 48) / 2, y: -(first?.overhang.y0 ?? 0) - PERSON_GAP - PERSON_R }
+  const fe = first ? unitExtent(first) : { x0: 0, x1: 48, y0: 0, y1: 0, z1: 0 }
+  const personAt = first?.person ? { x: first.person.x, y: (placedUnits[0]?.y ?? 0) + first.person.y } : { x: (first?.deck.l ?? 48) / 2, y: fe.y0 - PERSON_GAP - PERSON_R }
   const all = [...boxes, ...outside]
   const bounds = {
-    minX: Math.min(0, ...units.map(u => -extentOf(u.equip).back), ...all.map(b => b.x)),
-    maxX: Math.max(48, ...units.map(u => u.equip.deck.l), ...all.map(b => b.x + b.l)),
-    minY: Math.min(person ? personAt.y - PERSON_R : 0, ...units.map((u, i) => placedUnits[i].y - u.equip.overhang.y0), ...all.map(b => b.y)),
+    minX: Math.min(0, ...units.map(u => unitExtent(u.equip).x0), ...all.map(b => b.x), person ? personAt.x - PERSON_R : 0),
+    maxX: Math.max(48, ...units.map(u => unitExtent(u.equip).x1), ...all.map(b => b.x + b.l), person ? personAt.x + PERSON_R : 0),
+    minY: Math.min(person ? personAt.y - PERSON_R : 0, ...units.map((u, i) => placedUnits[i].y + unitExtent(u.equip).y0), ...all.map(b => b.y)),
     maxY: Math.max(end, ...all.map(b => b.y + b.w)),
-    maxZ: Math.max(person ? PERSON_IN : 0, ...placedUnits.map(u => u.base + extentOf(u.equip).up), ...all.map(b => b.z + b.h)),
+    maxZ: Math.max(person ? PERSON_IN : 0, ...units.map(u => unitExtent(u.equip).z1), ...all.map(b => b.z + b.h)),
   }
   return { units: placedUnits, boxes, packed, outside, covered, person: personAt, bounds }
 }

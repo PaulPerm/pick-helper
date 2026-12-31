@@ -2,10 +2,11 @@
 // the same 3D / 2D load views as the picker's equipment. One unit per trip. Estimates only.
 import { lazy, Suspense, useMemo, useState } from 'react'
 import Boundary from './Boundary'
-import LoadIso from './LoadIso'
+import VehicleSide from './VehicleSide'
 import type { Lot } from './engine'
 import type { CatalogDims } from './fit'
-import { customerBoxes, VEHICLE_NOTE, VEHICLES, vehicleView, willItFit, type Vehicle, type VehicleId } from './vehicles'
+import { vehicleView } from './vehicleModels'
+import { customerBoxes, VEHICLE_NOTE, VEHICLES, willItFit, type Vehicle, type VehicleId } from './vehicles'
 
 const Load3D = lazy(() => import('./Load3D'))
 const webgl = (() => {
@@ -45,7 +46,8 @@ export default function WillItFit({ lots, catalogDims, onClose }: { lots: Lot[];
   const lotOf = (boxId: string) => lotById.get(lot[boxId])
 
   const units = useMemo(() => Array.from({ length: Math.max(1, fit.trips) }, (_, i) => ({
-    equip: vehicleView(v), boxes: fit.pack.boxes.filter(b => b.unit === i),
+    // a pickup's tailgate is drawn down when long items use it
+    equip: vehicleView(v, { tailgateDown: fit.pack.maxLongOverhang > 0 }), boxes: fit.pack.boxes.filter(b => b.unit === i),
   })), [fit, v])
   const unplaced = useMemo(() => fit.problems.map(p => boxById.get(p.id)!).filter(Boolean), [fit, boxById])
   const rec = result.recommended
@@ -55,13 +57,13 @@ export default function WillItFit({ lots, catalogDims, onClose }: { lots: Lot[];
 
   const viewProps = {
     units, unplaced,
-    label: (id: string) => lotOf(id)?.lot ?? id,
+    label: (id: string) => `${lotOf(id)?.lot ?? id}${fit.problems.some(p => p.id === id) ? ' · doesn’t fit' : ''}`,
     selected, onSelect: setSelected,
     person,
     height: Math.max(280, Math.round(window.innerHeight * 0.45)),
     description: `${v.label}: ${fit.text}`,
   }
-  const flat = <LoadIso {...viewProps} />
+  const flat = <VehicleSide {...viewProps} />
 
   return (
     <div className="load-full" role="dialog" aria-modal="true" aria-label="Will it fit?">

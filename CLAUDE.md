@@ -162,8 +162,13 @@ wide) may stick out 24 in past a dropped tailgate / trailer rear or 12 in with t
 folded; pickups pack between the wheel wells (41 in) and wide items may ride over them; open tops
 are strapped to 48 in (pickups) / 72 in (trailers). Verdict per vehicle: Fits (1 trip) / Fits in
 N trips / Won't fit (items + why), and the smallest vehicle for one trip (else fewest trips).
-Payload is not checked. The view reuses Load3D / LoadIso with a cargo cutaway (`CargoView` in
-`src/loadLayout.ts`). The note "Estimate only. Measure your vehicle; box sizes come from listings
+Payload is not checked. The view draws a generic low-poly model of each vehicle
+(`src/vehicleModels.ts`: pure part lists built from the cargo dims, in the packer's deck frame so
+the cargo box lines up exactly; cars face +x so long items reach between the seats). `Load3D`
+merges the parts into one mesh per material (`src/VehicleMesh.tsx`); enclosed bodies are 25%
+see-through, hatch / trunk / liftgate open, a pickup's tailgate down when used, the trailer ramp
+down, the box truck's door rolled up. The 2D fallback is a side profile (`src/VehicleSide.tsx`).
+The note "Estimate only. Measure your vehicle; box sizes come from listings
 and may differ." is always shown.
 
 ### Catalog enrichment (server, optional)
