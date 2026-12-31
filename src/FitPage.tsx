@@ -8,7 +8,7 @@ import VehicleSide from './VehicleSide'
 import { parseLots, type Lot } from './engine'
 import type { CatalogIndex } from './enrich/snap'
 import type { CatalogDims } from './fit'
-import { rigViews } from './vehicleModels'
+import { PAINTS, rigViews, type PaintId } from './vehicleModels'
 import {
   customerBoxes, fitRig, RIG_VEHICLES, rigLabel, smallestRig, TRAILERS, VEHICLE_NOTE,
   type Rig, type TrailerId, type Vehicle, type VehicleId,
@@ -86,6 +86,8 @@ export default function FitPage({ lots: given, catalogDims, catalogIndex, onClos
   const [trip, setTrip] = useState(0)
   const [selected, setSelected] = useState<string | null>(null)
   const [person, setPerson] = useState(true)
+  const [paintId, setPaintId] = useState<PaintId>(() => { try { const p = localStorage.getItem('fit-paint:v1') as PaintId; return p in PAINTS ? p : 'silver' } catch { return 'silver' } })
+  const pickPaint = (p: PaintId) => { setPaintId(p); try { localStorage.setItem('fit-paint:v1', p) } catch { /* private mode */ } }
 
   const lots = useMemo(() => (given.length ? given : typedLots(typed, catalogIndex)), [given, typed, catalogIndex])
   const { boxes, lot } = useMemo(() => customerBoxes(lots, catalogDims), [lots, catalogDims])
@@ -103,7 +105,7 @@ export default function FitPage({ lots: given, catalogDims, catalogIndex, onClos
   const viewProps = {
     units: [views[t]], unplaced,
     label: (id: string) => `${lotOf(id)?.lot ?? id}${fit.problems.some(p => p.id === id) ? ' · doesn’t fit' : ''}`,
-    selected, onSelect: setSelected, person,
+    selected, onSelect: setSelected, person, paint: PAINTS[paintId],
     height: Math.max(280, Math.round(window.innerHeight * 0.45)),
     description: `${rigLabel(rig)}: ${fit.text}`,
   }
@@ -196,6 +198,13 @@ export default function FitPage({ lots: given, catalogDims, catalogIndex, onClos
                 {views.map((_, i) => <button key={i} role="radio" aria-checked={i === t} className={`chip ${i === t ? 'on' : ''}`} onClick={() => { setTrip(i); setSelected(null) }}>Trip {i + 1}</button>)}
               </div>
             )}
+            <div className="chips paint-chips" role="radiogroup" aria-label="Paint">
+              {(Object.keys(PAINTS) as PaintId[]).map(p => (
+                <button key={p} role="radio" aria-checked={p === paintId} className={`chip ${p === paintId ? 'on' : ''}`} onClick={() => pickPaint(p)}>
+                  <span className="swatch" style={{ background: PAINTS[p] }} />{p === 'grey' ? 'Dark grey' : p[0].toUpperCase() + p.slice(1)}
+                </button>
+              ))}
+            </div>
             {webgl ? <Boundary fallback={flat}><Suspense fallback={flat}><Load3D {...viewProps} /></Suspense></Boundary> : flat}
             <p className="load-caption" aria-live="polite">
               {sel

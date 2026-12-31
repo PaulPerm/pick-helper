@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Box } from './fit'
 import { buildVehicleGeometry } from './VehicleMesh'
-import { rigScene, rigViews, vehicleModel, vehicleView } from './vehicleModels'
+import { CLASS, overallDims, rigScene, rigViews, vehicleModel, vehicleView } from './vehicleModels'
 import { ENCLOSED, fitRig, fitVehicle, VEHICLES } from './vehicles'
 
 const V = (id: string) => VEHICLES.find(v => v.id === id)!
@@ -20,9 +20,11 @@ describe('vehicle models', () => {
       expect(m.bounds.z0).toBeCloseTo(-m.floorH, 5) // tires touch the ground
       const tires = m.parts.filter(p => p.mat === 'tire')
       expect(tires.length).toBe(/^(trailer|enc)/.test(v.id) ? 2 : 4) // trailers: one axle
-      expect(tires.every(p => p.kind === 'torus')).toBe(true)
-      // 5-spoke rims
-      expect(m.parts.filter(p => p.kind === 'beam' && p.mat === 'rim').length).toBe(tires.length * 5)
+      expect(tires.every(p => p.kind === 'tire')).toBe(true) // lathe: sidewalls + tread
+      // alloy rims with 5-6 spokes, and a brake disc behind each
+      const spokes = m.parts.filter(p => p.kind === 'beam' && p.mat === 'rim').length
+      expect(spokes === tires.length * 5 || spokes === tires.length * 6).toBe(true)
+      expect(m.parts.filter(p => p.mat === 'brake')).toHaveLength(tires.length)
       // the view puts the cargo floor at the model's floor height, and draws the whole model
       const view = vehicleView(v)
       expect(view.deck.h).toBe(m.floorH)
@@ -66,7 +68,7 @@ describe('vehicle models', () => {
       const meshes = buildVehicleGeometry(vehicleModel(v))
       const mats = new Set(vehicleModel(v).parts.map(p => p.mat))
       expect(meshes).toHaveLength(mats.size)
-      expect(meshes.length).toBeLessThanOrEqual(9)
+      expect(meshes.length).toBeLessThanOrEqual(12)
       for (const m of meshes) expect(m.geometry.getAttribute('position').count).toBeGreaterThan(0)
     }
   })
@@ -102,5 +104,33 @@ describe('rigs: vehicle + trailer + rack in one scene', () => {
     const [view] = rigViews(fit)
     const cargos = view.equip.cargo!.model!.cargos!
     for (const p of view.boxes) expect(cargos.some(c => inside(p, c, 30)), p.id).toBe(true)
+  })
+})
+
+describe('real-world proportions', () => {
+  for (const [id, spec] of Object.entries(CLASS)) {
+    it(`${id}: overall length / width / height match the class table within 1 in (${spec!.ref})`, () => {
+      const v = [...VEHICLES].find(x => x.id === id)!
+      const m = vehicleModel(v)
+      const d = overallDims(m)
+      expect(Math.abs(d.L - spec!.L), `length ${d.L.toFixed(1)}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(d.W - spec!.W), `width ${d.W.toFixed(1)}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(d.H - spec!.H), `height ${d.H.toFixed(1)}`).toBeLessThanOrEqual(1)
+      // tires from the table, wheelbase between the axles
+      const tires = m.parts.filter(p => p.kind === 'tire') as { x: number; r: number }[]
+      for (const t of tires) expect(t.r * 2).toBeCloseTo(spec!.tire, 5)
+      const xs = [...new Set(tires.map(t => Math.round(t.x * 10) / 10))].sort((a, b) => a - b)
+      expect(xs).toHaveLength(2)
+      expect(xs[1] - xs[0]).toBeCloseTo(spec!.wb, 5)
+    })
+  }
+
+  it('trailers hitch at a real ball height (18-20 in)', () => {
+    for (const vehicle of ['suv', 'pickup65', 'van'] as const) {
+      const h = vehicleModel(VEHICLES.find(v => v.id === vehicle)!).hitch!
+      const ballFromGround = h.z + vehicleModel(VEHICLES.find(v => v.id === vehicle)!).floorH
+      expect(ballFromGround).toBeGreaterThanOrEqual(18)
+      expect(ballFromGround).toBeLessThanOrEqual(20)
+    }
   })
 })

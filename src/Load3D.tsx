@@ -7,7 +7,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ZoomButtons, { doubleTapper, ZOOM } from './ZoomButtons'
 import VehicleMesh from './VehicleMesh'
-import { BoxGeometry, CanvasTexture, EdgesGeometry, Quaternion, RepeatWrapping, TOUCH, Vector3, type LineSegments } from 'three'
+import { ACESFilmicToneMapping, BoxGeometry, CanvasTexture, EdgesGeometry, Quaternion, RepeatWrapping, TOUCH, Vector3, type LineSegments } from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Edges, Html, OrbitControls } from '@react-three/drei'
@@ -34,6 +34,7 @@ export interface Load3DProps {
   person?: boolean
   height?: number
   description: string // read by screen readers in place of the picture
+  paint?: string      // vehicle paint colour (customer "Will it fit?")
 }
 
 interface ZoomApi { zoomBy: (f: number) => void; fit: () => void }
@@ -335,7 +336,7 @@ function BoxMesh({ b, color, edge, label, onSelect, selected, showLabel = true, 
 }
 
 export default function Load3D(props: Load3DProps) {
-  const { units, unplaced, label, selected, onSelect, selectedUnit, onSelectUnit, lowConf, person = true, height = 280, description } = props
+  const { units, unplaced, label, selected, onSelect, selectedUnit, onSelectUnit, lowConf, person = true, height = 280, description, paint } = props
   const scene = useMemo(() => layoutScene(units, unplaced, person), [units, unplaced, person])
   const { minX, maxX, minY, maxY, maxZ } = scene.bounds
   const spanX = maxX - minX, spanY = maxY - minY
@@ -353,7 +354,7 @@ export default function Load3D(props: Load3DProps) {
 
   return (
     <div className="load3d" style={{ height }} role="img" aria-label={description} onPointerDown={tap.onPointerDown} onPointerUp={tap.onPointerUp}>
-      <Canvas orthographic frameloop="demand" dpr={[1, 2]} camera={{ position: [10, 8, 10], zoom: 40, near: -500, far: 500 }}
+      <Canvas orthographic frameloop="demand" dpr={[1, 2]} gl={{ toneMapping: ACESFilmicToneMapping }} camera={{ position: [10, 8, 10], zoom: 40, near: -500, far: 500 }}
         onPointerMissed={() => { onSelect?.(null); onSelectUnit?.(null) }}>
         <Controls extent={extent} half={half} api={api} onZoom={z => setZoom(Math.round(z * 100) / 100)} />
         <ambientLight intensity={1.1} />
@@ -363,7 +364,7 @@ export default function Load3D(props: Load3DProps) {
           {person && <Person x={scene.person.x} y={scene.person.y} />}
           {scene.units.map((u, i) => (
             <group key={i} position={pos(0, u.y, 0)} onClick={unitClick(i)}>
-              {u.equip.cargo?.model ? <VehicleMesh model={u.equip.cargo.model} base={u.base} cargoH={u.equip.cargo.h} />
+              {u.equip.cargo?.model ? <VehicleMesh model={u.equip.cargo.model} base={u.base} cargoH={u.equip.cargo.h} paint={paint} />
                 : u.equip.cargo ? <Cargo c={u.equip.cargo} y0={-u.equip.overhang.y0} />
                 : u.equip.pallet ? <><Pallet l={u.equip.deck.l} w={u.equip.deck.w} /><Jack equip={u.equip as Equipment} /></> : <UBoat equip={u.equip as Equipment} />}
               {selectedUnit === i && !u.equip.cargo && <Slab x={-1} y={-1} z={0} l={u.equip.deck.l + 2} w={u.equip.deck.w + 2} h={0.4} color="#0A84FF" />}

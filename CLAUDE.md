@@ -170,16 +170,28 @@ cover limits the bed to 20 in and removes the tailgate length and forklift loadi
 `smallestRig` suggests the smallest combo for one trip. Payload is not checked. (`fitVehicle` /
 `willItFit` are the older single-vehicle checks, kept for tests.)
 
-Models (`src/vehicleModels.ts`, pure part lists, tested without three.js): bevelled side-profile
-extrusions with rounded corners and wheel arches cut in, torus tires with 5-spoke rims, light
-strips, door lines, black bumpers, mirrors; built from the cargo dims in the packer's deck frame
-so the cargo box lines up exactly (cars face +x so long items reach between the seats). Enclosed
-bodies (cars, van, box truck, enclosed trailers) are 25% see-through; liftgate / trunk / rear doors
-/ ramp door open; a pickup's tailgate is down when used. `rigScene` hitches the trailer behind the
-vehicle (ball and coupler, small gap; mirrored for cars) and puts the rack on the roof; `rigViews`
-moves each trip's boxes into that frame. `src/VehicleMesh.tsx` merges the parts into one mesh per
-material (silver MeshStandardMaterial paint, tinted MeshPhysicalMaterial glass, contact shadow
-rendered once); `src/VehicleSide.tsx` is the 2D side-profile fallback. The note "Estimate only.
+Models (`src/vehicleModels.ts`, pure part lists, tested without three.js): real class proportions
+from `CLASS` (overall length / width / height, wheelbase, tire size, ground clearance, cargo floor
+height; e.g. midsize sedan 192 x 73 x 57, full-size crew-cab pickup 232-244 x 80 x 77, high-roof van
+237 x 80 x 100, box truck 290 x 96 x 132), generic, no brand shapes. Side profiles are Catmull-Rom
+splines through ~16-20 control points (bumper, hood, cowl, A-pillar, roof, C/D-pillar, decklid /
+liftgate), clipped at the belt line: the lower body is a bevelled extrusion with wheel arches and
+flares, the greenhouse leans in 5 in (tumblehome), glass has a black frame (thin strips: an inset
+"hole" breaks on the acute pillar corners). Lathe tires, 5-6 spoke alloy rims with brake discs and
+calipers, door seams and handles, B-pillars, mirrors, slim LED lights, plain dark grille, plate
+recesses, black cladding on SUVs / pickups. Pickups: separate cab (crew or regular) and double-wall
+bed with rail caps and tailgate. `overallDims` (no mirrors / open gates) is tested within 1 in of the
+table, and every cargo box still equals `src/vehicles.ts`. Cars face +x so long items reach between
+the seats; enclosed bodies (cars, van, box truck, enclosed trailers) are 25% see-through with the
+liftgate / trunk / rear doors / ramp door open. `rigScene` hitches a trailer behind the vehicle (ball
+18-20 in, coupler with a small gap; mirrored for cars) and puts the rack on the roof; `rigViews` moves
+each trip's boxes into that frame. `src/VehicleMesh.tsx` merges the parts into one mesh per material:
+clear-coated metallic paint (MeshPhysicalMaterial; silver / white / dark grey, picked on the page),
+dark glass, matte tires and trim, emissive lights; reflections from a local `<Environment>` of
+`<Lightformer>`s (no HDRI download, so it works offline), ACES tone mapping, a contact shadow; the
+environment and shadow render once. `src/VehicleSide.tsx` is the 2D side-profile fallback. No glTF
+model files are used.
+The note "Estimate only.
 Measure your vehicle; box sizes come from listings and may differ." is always shown.
 
 ### Catalog enrichment (server, optional)

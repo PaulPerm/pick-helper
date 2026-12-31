@@ -6,11 +6,11 @@
 // (z up), then mapped to scene units (y up).
 import { useEffect, useMemo } from 'react'
 import {
-  BoxGeometry, BufferGeometry, CylinderGeometry, DoubleSide, EdgesGeometry, ExtrudeGeometry, Matrix4, Quaternion, Shape, TorusGeometry, Vector3,
+  BoxGeometry, BufferGeometry, CylinderGeometry, DoubleSide, EdgesGeometry, ExtrudeGeometry, LatheGeometry, Matrix4, Path, Quaternion, Shape, Vector2, Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { ContactShadows } from '@react-three/drei'
-import type { Mat, Part, VehicleModel } from './vehicleModels'
+import { ContactShadows, Environment, Lightformer } from '@react-three/drei'
+import { PAINTS, type Mat, type Part, type VehicleModel } from './vehicleModels'
 
 const S = 1 / 12
 // inches (x, y across, z up) -> scene (x, y up, z): swap y and z, scale to feet
@@ -18,9 +18,10 @@ const TO_SCENE = new Matrix4().set(S, 0, 0, 0, 0, 0, S, 0, 0, S, 0, 0, 0, 0, 0, 
 const SWAP_YZ = new Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1)
 
 const COLOR: Record<Mat, string> = {
-  paint: '#DADDE2', shell: '#E4E6EA', glass: '#24313D', tire: '#1C1C1F', rim: '#C9CCD1', metal: '#8E9196', deck: '#9FA2A8', head: '#FFF8E1', tail: '#D70015', trim: '#2A2A2D',
+  paint: PAINTS.silver, shell: PAINTS.silver, glass: '#1B242D', tire: '#141416', rim: '#C3C7CD', metal: '#8E9196', deck: '#9FA2A8',
+  head: '#FFF8E1', tail: '#C8000F', trim: '#18181A', grille: '#0E0F11', brake: '#6E7075',
 }
-const EDGED: Mat[] = ['paint', 'shell', 'deck']
+const EDGED: Mat[] = ['shell', 'deck'] // only the see-through bodies and decks: real paint reads from its reflections
 
 function geometryOf(p: Part): BufferGeometry {
   let g: BufferGeometry
@@ -36,6 +37,7 @@ function geometryOf(p: Part): BufferGeometry {
   } else if (p.kind === 'profile') {
     const s = new Shape()
     p.points.forEach(([x, z], i) => (i ? s.lineTo(x, z) : s.moveTo(x, z)))
+    for (const h of p.holes ?? []) { const path = new Path(); h.forEach(([x, z], i) => (i ? path.lineTo(x, z) : path.moveTo(x, z))); s.holes.push(path) }
     const b = p.bevel ?? 0
     const depth = Math.max(0.1, p.y1 - p.y0 - 2 * b)
     // bevelOffset -b keeps the outline where it was drawn: only the edges get rounded
@@ -45,9 +47,11 @@ function geometryOf(p: Part): BufferGeometry {
     const s = new Shape()
     p.points.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)))
     g = new ExtrudeGeometry(s, { depth: p.z1 - p.z0, bevelEnabled: false }).translate(0, 0, p.z0)
-  } else if (p.kind === 'torus') {
-    // TorusGeometry lies in its x-y plane: turn it into the x-z plane (the wheel's side)
-    g = new TorusGeometry(p.r - p.t, p.t, 10, 28).rotateX(Math.PI / 2).translate(p.x, p.y, p.z)
+  } else if (p.kind === 'tire') {
+    // a lathe round the axle (y): rim bead, bulging sidewalls, rounded shoulders, flat tread
+    const r = p.r, h = p.w / 2, bead = r * 0.62
+    const prof = [[bead, -h * 0.82], [r * 0.8, -h], [r * 0.95, -h * 0.92], [r, -h * 0.6], [r, h * 0.6], [r * 0.95, h * 0.92], [r * 0.8, h], [bead, h * 0.82]]
+    g = new LatheGeometry(prof.map(([a, b]) => new Vector2(a, b)), 28).translate(p.x, p.y, p.z)
   } else {
     const a = new Vector3(...p.a), b = new Vector3(...p.b), d = b.clone().sub(a)
     g = new BoxGeometry(d.length(), p.t, p.t)
@@ -70,18 +74,28 @@ export function buildVehicleGeometry(model: VehicleModel) {
   })
 }
 
-function Material({ mat, enclosed }: { mat: Mat; enclosed: boolean }) {
+// Paint: clear-coated metallic; glass: dark tint with some transmission; tires near black and
+// matte; trim / bumpers matte black; lights slightly emissive.
+function Material({ mat, enclosed, paint }: { mat: Mat; enclosed: boolean; paint: string }) {
   if (mat === 'glass') {
-    return <meshPhysicalMaterial color={COLOR.glass} side={DoubleSide} transparent opacity={enclosed ? 0.35 : 0.7} transmission={0.6} roughness={0.08} metalness={0} depthWrite={false} />
+    // cutaway bodies: lighter, so two layers of glass (near and far side) don't hide the load
+    return enclosed
+      ? <meshPhysicalMaterial color="#3A4856" side={DoubleSide} transparent opacity={0.2} roughness={0.05} metalness={0.1} depthWrite={false} />
+      : <meshPhysicalMaterial color={COLOR.glass} side={DoubleSide} transparent opacity={0.78} transmission={0.4} roughness={0.05} metalness={0.1} depthWrite={false} />
   }
-  if (mat === 'shell') return <meshStandardMaterial color={COLOR.shell} side={DoubleSide} transparent opacity={0.25} metalness={0.4} roughness={0.35} depthWrite={false} />
-  const metal = mat === 'paint' ? 0.4 : mat === 'rim' || mat === 'metal' ? 0.7 : 0.1
-  const rough = mat === 'paint' ? 0.35 : mat === 'tire' || mat === 'trim' ? 0.85 : 0.45
+  if (mat === 'paint' || mat === 'shell') {
+    const see = mat === 'shell'
+    return <meshPhysicalMaterial color={paint} side={DoubleSide} metalness={0.6} roughness={0.3} clearcoat={1} clearcoatRoughness={0.1}
+      transparent={see} opacity={see ? 0.25 : 1} depthWrite={!see} />
+  }
+  const metal = mat === 'rim' ? 0.85 : mat === 'metal' || mat === 'brake' ? 0.6 : 0.05
+  const rough = mat === 'tire' ? 0.9 : mat === 'trim' || mat === 'grille' ? 0.8 : mat === 'rim' ? 0.25 : 0.45
+  const glow = mat === 'head' || mat === 'tail'
   return <meshStandardMaterial color={COLOR[mat]} side={DoubleSide} metalness={metal} roughness={rough}
-    emissive={mat === 'head' ? '#FFF2B0' : mat === 'tail' ? '#6A000A' : '#000000'} emissiveIntensity={mat === 'head' || mat === 'tail' ? 0.6 : 0} />
+    emissive={mat === 'head' ? '#FFF4C8' : mat === 'tail' ? '#7A0008' : '#000000'} emissiveIntensity={glow ? 0.7 : 0} />
 }
 
-export default function VehicleMesh({ model, base, cargoH }: { model: VehicleModel; base: number; cargoH: number }) {
+export default function VehicleMesh({ model, base, cargoH, paint = PAINTS.silver }: { model: VehicleModel; base: number; cargoH: number; paint?: string }) {
   const meshes = useMemo(() => buildVehicleGeometry(model), [model])
   // every carrier's space (a rig: vehicle, trailer, rack), at least 12 in tall when open-topped
   const outlines = useMemo(() => (model.cargos ?? [{ ...model.cargo, z1: model.cargo.z0 + cargoH }]).map(c => {
@@ -94,13 +108,20 @@ export default function VehicleMesh({ model, base, cargoH }: { model: VehicleMod
   const span = Math.max(b.x1 - b.x0, b.y1 - b.y0) * S * 2.2
   return (
     <group position={[0, base * S, 0]}>
+      {/* reflections from a small studio of light panels, built locally (no download) and rendered once */}
+      <Environment resolution={128} frames={1}>
+        <Lightformer intensity={2.2} position={[0, 6, 0]} rotation-x={Math.PI / 2} scale={[12, 6, 1]} />
+        <Lightformer intensity={1.2} position={[-8, 2, 4]} rotation-y={Math.PI / 2} scale={[10, 3, 1]} />
+        <Lightformer intensity={1.2} position={[8, 2, -4]} rotation-y={-Math.PI / 2} scale={[10, 3, 1]} />
+        <Lightformer intensity={0.6} color="#9FB4C8" position={[0, 1, -9]} scale={[16, 2, 1]} />
+      </Environment>
       {/* soft shadow on the ground, rendered once (static) */}
       <ContactShadows position={[(b.x0 + b.x1) / 2 * S, -model.floorH * S + 0.01, (b.y0 + b.y1) / 2 * S]} scale={span} far={(b.z1 - b.z0) * S} blur={2.4} opacity={0.3} resolution={256} frames={1} />
       {meshes.map(({ mat, geometry, edges }) => {
         const see = mat === 'shell' || mat === 'glass'
         return (
           <group key={mat}>
-            <mesh geometry={geometry} renderOrder={see ? 2 : 0}><Material mat={mat} enclosed={model.enclosed} /></mesh>
+            <mesh geometry={geometry} renderOrder={see ? 2 : 0}><Material mat={mat} enclosed={model.enclosed} paint={paint} /></mesh>
             {edges && <lineSegments geometry={edges} renderOrder={3}><lineBasicMaterial color="#8E8E93" transparent opacity={mat === 'shell' ? 0.45 : 0.55} /></lineSegments>}
           </group>
         )
