@@ -10,7 +10,7 @@ import { PERSON_IN } from './loadLayout'
 import type { Mat, Part, VehicleModel } from './vehicleModels'
 
 const FILL: Record<Mat, string> = {
-  paint: '#E5E5EA', shell: '#E5E5EA', glass: '#2C3A47', tire: '#1E1E21', rim: '#B7BABE', metal: '#8E8E93', deck: '#A2A2A8', head: '#FFF7D6', tail: '#D70015',
+  paint: '#E5E5EA', shell: '#E5E5EA', glass: '#2C3A47', tire: '#1E1E21', rim: '#B7BABE', metal: '#8E8E93', deck: '#A2A2A8', head: '#FFF7D6', tail: '#D70015', trim: '#2A2A2D',
 }
 const ROW_GAP = 30
 
@@ -22,6 +22,7 @@ function PartSvg({ p, floorH, enclosed, near }: { p: Part; floorH: number; enclo
   if (p.kind === 'profile') return <polygon points={p.points.map(([x, z]) => `${x},${Y(z)}`).join(' ')} {...style} />
   if (p.kind === 'plate') return <line x1={p.a[0]} y1={Y(p.a[1])} x2={p.b[0]} y2={Y(p.b[1])} stroke={FILL[p.mat]} strokeOpacity={see ? 0.4 : 1} strokeWidth={Math.max(1.5, p.t)} strokeLinecap="round" />
   if (p.kind === 'beam') return <line x1={p.a[0]} y1={Y(p.a[2])} x2={p.b[0]} y2={Y(p.b[2])} stroke={FILL[p.mat]} strokeWidth={p.t} strokeLinecap="round" />
+  if (p.kind === 'torus') return <circle cx={p.x} cy={Y(p.z)} r={p.r - p.t / 2} fill="none" stroke={FILL[p.mat]} strokeWidth={p.t} />
   if (p.half) return <path d={`M${p.x - p.r},${Y(p.z)} A${p.r},${p.r} 0 0 1 ${p.x + p.r},${Y(p.z)}`} fill="none" stroke={FILL[p.mat]} strokeWidth={2} />
   return <circle cx={p.x} cy={Y(p.z)} r={p.r} {...style} fillOpacity={1} />
 }
@@ -78,7 +79,7 @@ export default function VehicleSide({ units, unplaced, label, selected, onSelect
         onClick={e => { if (e.target === e.currentTarget) onSelect?.(null) }}>
         {rows.map(({ u, m }, i) => {
           const cargoMid = (m.cargo.y0 + m.cargo.y1) / 2
-          const yc = (p: Part) => (p.kind === 'box' ? p.y + p.w / 2 : p.kind === 'beam' ? (p.a[1] + p.b[1]) / 2 : (p.y0 + p.y1) / 2)
+          const yc = (p: Part) => (p.kind === 'box' ? p.y + p.w / 2 : p.kind === 'beam' ? (p.a[1] + p.b[1]) / 2 : p.kind === 'torus' ? p.y : (p.y0 + p.y1) / 2)
           const far = m.parts.filter(p => yc(p) >= cargoMid).sort((a, b) => yc(b) - yc(a))
           const near = m.parts.filter(p => yc(p) < cargoMid).sort((a, b) => yc(b) - yc(a))
           const boxes = [...u.boxes].sort((a, b) => b.y - a.y)
@@ -94,7 +95,9 @@ export default function VehicleSide({ units, unplaced, label, selected, onSelect
                 </g>
               )}
               {far.map((p, k) => <PartSvg key={`f${k}`} p={p} floorH={m.floorH} enclosed={m.enclosed} near={false} />)}
-              <rect x={0} y={-(m.floorH + ch)} width={m.cargo.x1} height={ch} fill="none" stroke="#636366" strokeWidth={0.8} strokeDasharray="3 2" />
+              {(m.cargos ?? [{ ...m.cargo, z1: m.cargo.z0 + ch }]).map((c, k) => (
+                <rect key={k} x={c.x0} y={-(m.floorH + Math.max(c.z1, c.z0 + 12))} width={c.x1 - c.x0} height={Math.max(c.z1 - c.z0, 12)} fill="none" stroke="#636366" strokeWidth={0.8} strokeDasharray="3 2" />
+              ))}
               {boxes.map(b => (
                 <g key={b.id} onClick={() => onSelect?.(selected === b.id ? null : b.id)} style={{ cursor: 'pointer' }}>
                   <rect x={b.x} y={-(m.floorH + b.z + b.h)} width={b.l} height={b.h} fill={selected === b.id ? '#F7EBD6' : '#D8B88A'} stroke={selected === b.id ? '#000' : '#5A4630'} strokeWidth={selected === b.id ? 1.2 : 0.6} />

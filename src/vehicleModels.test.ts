@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Box } from './fit'
 import { buildVehicleGeometry } from './VehicleMesh'
-import { vehicleModel, vehicleView } from './vehicleModels'
-import { fitVehicle, VEHICLES } from './vehicles'
+import { rigScene, rigViews, vehicleModel, vehicleView } from './vehicleModels'
+import { ENCLOSED, fitRig, fitVehicle, VEHICLES } from './vehicles'
 
 const V = (id: string) => VEHICLES.find(v => v.id === id)!
 const inside = (b: { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }, o: typeof b) =>
@@ -65,5 +65,38 @@ describe('vehicle models', () => {
       expect(meshes.length).toBeLessThanOrEqual(9)
       for (const m of meshes) expect(m.geometry.getAttribute('position').count).toBeGreaterThan(0)
     }
+  })
+})
+
+describe('rigs: vehicle + trailer + rack in one scene', () => {
+  const inside = (p: { x: number; y: number; z: number; l: number; w: number; h: number }, c: { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }, slackX = 0) =>
+    p.x >= c.x0 - slackX - 1e-6 && p.x + p.l <= c.x1 + slackX + 1e-6 && p.y >= c.y0 - 1e-6 && p.y + p.w <= c.y1 + 1e-6 && p.z >= c.z0 - 1e-6
+
+  for (const vehicle of ['suv', 'pickup8'] as const) {
+    it(`${vehicle} + trailer: the trailer sits behind the vehicle on the hitch, cargo spaces apart`, () => {
+      const { model, place } = rigScene({ vehicle, trailer: 'enc58' })
+      const [car, trailer] = model.cargos!
+      expect(place.trailer).toBeDefined()
+      // behind the vehicle (cars face +x, so behind = smaller x)
+      if (vehicle === 'suv') expect(trailer.x1).toBeLessThan(car.x0)
+      else expect(trailer.x0).toBeGreaterThan(car.x1)
+      // the cargo spaces keep their sizes
+      const enc = ENCLOSED.find(v => v.id === 'enc58')!
+      expect([trailer.x1 - trailer.x0, trailer.y1 - trailer.y0, trailer.z1 - trailer.z0]).toEqual([enc.l, enc.w, enc.h])
+      expect(model.bounds.z0).toBeCloseTo(0, 5) // everything stands on the ground
+    })
+  }
+
+  it('each trip\'s boxes are drawn inside the carrier they were packed in', () => {
+    const boxes = [
+      { id: 'a', title: 'a', l: 24, w: 18, h: 14, source: 'size-class' as const },
+      { id: 'b', title: 'b', l: 70, w: 40, h: 30, source: 'listing' as const },
+      { id: 'c', title: 'trim', l: 96, w: 5, h: 3, weightLb: 10, source: 'listing' as const },
+    ]
+    const fit = fitRig(boxes, { vehicle: 'minivan', trailer: 'open58', roofRack: true })
+    expect(fit.verdict).toBe('fits')
+    const [view] = rigViews(fit)
+    const cargos = view.equip.cargo!.model!.cargos!
+    for (const p of view.boxes) expect(cargos.some(c => inside(p, c, 30)), p.id).toBe(true)
   })
 })

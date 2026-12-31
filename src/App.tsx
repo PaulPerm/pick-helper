@@ -15,7 +15,7 @@ import LotEditor, { type LotDraft } from './LotEditor'
 import Boundary from './Boundary'
 import LoadIso from './LoadIso'
 import ComboPicker from './ComboPicker'
-import WillItFit from './WillItFit'
+import FitPage from './FitPage'
 import type { CatalogDims } from './fit'
 import { comboEqual, comboLabel, type Combo, type ComboUnit } from './combo'
 import CatalogPanel from './CatalogPanel'
@@ -124,7 +124,7 @@ const ListIcon = () => (
 export default function App() {
   const [tab, setTab] = useState<Tab>('scan')
   const [screen, setScreen] = useState<Screen>('idle')
-  const [scanning, setScanning] = useState(true) // the app opens straight into the live scanner
+  const [scanning, setScanning] = useState(() => location.hash !== '#/fit') // the app opens straight into the live scanner (not on the customer page)
   // Scanned/pasted pages, re-parsed together so auction headers carry across pages.
   const [pages, setPages] = useState<string[]>([])
   // The working list: parsed lots plus typed lots and edits. Deleted/edited parsed ids are
@@ -184,7 +184,14 @@ export default function App() {
   })
 
   const [showLoad, setShowLoad] = useState(false) // the full-screen load view
-  const [showFit, setShowFit] = useState(false)   // customer "Will it fit?" (vehicles)
+  // Customer "Will it fit?" lives at #/fit (a link a customer can open on their own phone).
+  const [route, setRoute] = useState(() => location.hash)
+  useEffect(() => { const on = () => setRoute(location.hash); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on) }, [])
+  const showFit = route === '#/fit'
+  const setShowFit = (on: boolean) => {
+    if (on) { location.hash = '#/fit'; setScanning(false) }
+    else if (location.hash === '#/fit') { history.replaceState(null, '', location.pathname + location.search); setRoute('') }
+  }
   const [pullDown, setPullDown] = useState(0)     // swipe-down-to-close offset
   const sheetStart = useRef<number | null>(null)
   const [viewPick, setViewPick] = useState<number | null>(null) // candidate combo previewed in the load view
@@ -204,9 +211,9 @@ export default function App() {
   const p = useMemo(() => plan(lots, overrides, catalogSizes), [lots, overrides, catalogSizes])
   // Catalog box sizes for the customer vehicle check (confident ones only, as in the packer).
   const catalogDims = useMemo<CatalogDims>(() => l => {
-    const c = catalogSizes[l.id]
-    return c?.dims ? { dims: c.dims, weightLb: c.weightLb, confidence: c.confidence } : undefined
-  }, [catalogSizes])
+    const e = enrichedFor(l, catalogs) // also for lots a customer typed on #/fit
+    return e?.dims && e.sources[0]?.kind !== 'keyword' ? { dims: e.dims, weightLb: e.weightLb, confidence: e.confidence } : undefined
+  }, [catalogs])
   const hasLots = lots.length > 0
 
   // The order packed on equipment (src/pack.ts). The plan already packed it on the recommended
@@ -626,7 +633,6 @@ export default function App() {
           <span className="detail"><Chevron /></span>
         </button>
       </div>
-      {showFit && <WillItFit lots={lots} catalogDims={catalogDims} onClose={() => setShowFit(false)} />}
 
       {p.tier !== 'hand' && (
         <div className="group load-group">
@@ -1024,6 +1030,7 @@ export default function App() {
       )}
       {!scanning && retripSheet}
       {modalView}
+      {showFit && <FitPage lots={lots} catalogDims={catalogDims} catalogIndex={catalogIndex} onClose={() => setShowFit(false)} />}
       <main className={onResult ? 'with-bar' : ''}>
         {tab === 'log' ? logScreen
           : tab === 'stats' ? statsScreen

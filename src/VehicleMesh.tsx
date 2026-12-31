@@ -4,7 +4,7 @@
 // the cargo space is outlined. Built in inches (z up), then mapped to scene units (y up).
 import { useEffect, useMemo } from 'react'
 import {
-  BoxGeometry, BufferGeometry, CylinderGeometry, DoubleSide, EdgesGeometry, ExtrudeGeometry, Matrix4, Quaternion, Shape, Vector3,
+  BoxGeometry, BufferGeometry, CylinderGeometry, DoubleSide, EdgesGeometry, ExtrudeGeometry, Matrix4, Quaternion, Shape, TorusGeometry, Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Mat, Part, VehicleModel } from './vehicleModels'
@@ -15,7 +15,7 @@ const TO_SCENE = new Matrix4().set(S, 0, 0, 0, 0, 0, S, 0, 0, S, 0, 0, 0, 0, 0, 
 const SWAP_YZ = new Matrix4().set(1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1)
 
 const COLOR: Record<Mat, string> = {
-  paint: '#E5E5EA', shell: '#E5E5EA', glass: '#2C3A47', tire: '#1E1E21', rim: '#C7C7CC', metal: '#8E8E93', deck: '#A2A2A8', head: '#FFF7D6', tail: '#D70015',
+  paint: '#E5E5EA', shell: '#E5E5EA', glass: '#2C3A47', tire: '#1E1E21', rim: '#C7C7CC', metal: '#8E8E93', deck: '#A2A2A8', head: '#FFF7D6', tail: '#D70015', trim: '#2A2A2D',
 }
 const EDGED: Mat[] = ['paint', 'shell', 'deck', 'metal']
 
@@ -34,6 +34,9 @@ function geometryOf(p: Part): BufferGeometry {
     const s = new Shape()
     p.points.forEach(([x, z], i) => (i ? s.lineTo(x, z) : s.moveTo(x, z)))
     g = new ExtrudeGeometry(s, { depth: p.y1 - p.y0, bevelEnabled: false }).applyMatrix4(SWAP_YZ).translate(0, p.y0, 0)
+  } else if (p.kind === 'torus') {
+    // TorusGeometry lies in its x-y plane: turn it into the x-z plane (the wheel's side)
+    g = new TorusGeometry(p.r - p.t, p.t, 10, 24).rotateX(Math.PI / 2).translate(p.x, p.y, p.z)
   } else {
     const a = new Vector3(...p.a), b = new Vector3(...p.b), d = b.clone().sub(a)
     g = new BoxGeometry(d.length(), p.t, p.t)
@@ -59,9 +62,12 @@ export function buildVehicleGeometry(model: VehicleModel) {
 
 export default function VehicleMesh({ model, base, cargoH }: { model: VehicleModel; base: number; cargoH: number }) {
   const meshes = useMemo(() => buildVehicleGeometry(model), [model])
-  const c = model.cargo, h = Math.max(cargoH, 12)
-  const outline = useMemo(() => new EdgesGeometry(new BoxGeometry((c.x1 - c.x0) * S, h * S, (c.y1 - c.y0) * S)), [c, h])
-  useEffect(() => () => { meshes.forEach(m => { m.geometry.dispose(); m.edges?.dispose() }); outline.dispose() }, [meshes, outline])
+  // every carrier's space (a rig: vehicle, trailer, rack), at least 12 in tall when open-topped
+  const outlines = useMemo(() => (model.cargos ?? [{ ...model.cargo, z1: model.cargo.z0 + cargoH }]).map(c => {
+    const h = Math.max(c.z1 - c.z0, 12)
+    return { geometry: new EdgesGeometry(new BoxGeometry((c.x1 - c.x0) * S, h * S, (c.y1 - c.y0) * S)), pos: [(c.x0 + c.x1) / 2 * S, (c.z0 + h / 2) * S, (c.y0 + c.y1) / 2 * S] as [number, number, number] }
+  }), [model, cargoH])
+  useEffect(() => () => { meshes.forEach(m => { m.geometry.dispose(); m.edges?.dispose() }); outlines.forEach(o => o.geometry.dispose()) }, [meshes, outlines])
   return (
     <group position={[0, base * S, 0]}>
       {meshes.map(({ mat, geometry, edges }) => {
@@ -78,9 +84,11 @@ export default function VehicleMesh({ model, base, cargoH }: { model: VehicleMod
         )
       })}
       {/* the packer's cargo space */}
-      <lineSegments geometry={outline} position={[(c.x0 + c.x1) / 2 * S, (h / 2) * S, (c.y0 + c.y1) / 2 * S]}>
-        <lineBasicMaterial color="#0A84FF" transparent opacity={0.6} />
-      </lineSegments>
+      {outlines.map((o, i) => (
+        <lineSegments key={i} geometry={o.geometry} position={o.pos}>
+          <lineBasicMaterial color="#0A84FF" transparent opacity={0.6} />
+        </lineSegments>
+      ))}
     </group>
   )
 }

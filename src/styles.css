@@ -386,3 +386,16 @@ main.with-bar { padding-bottom: calc(var(--tab-bar-h) + 96px + env(safe-area-ins
 .fit-problems { margin: 4px 0 8px; padding-left: 18px; font-size: 13px; }
 .fit-problems li { margin: 2px 0; }
 .fit-flag { margin: 4px 0; font-size: 13px; color: #9A5B00; }
+.fit-page .group-header:first-of-type { margin-top: 8px; }
+.fit-row { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.fit-row .cell-body { display: flex; flex-direction: column; }
+.fit-row .sub { margin-top: 1px; }
+.fit-check { width: 22px; height: 22px; color: var(--accent); flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.fit-sub { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-left: 56px; }
+.fit-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; }
+.fit-toggle input { width: 20px; height: 20px; accent-color: var(--accent); }
+.fit-lots { width: 100%; border: 0; padding: 12px 16px; font: inherit; background: transparent; resize: vertical; }
+.fit-count { margin-top: 10px; }
+.seg { display: inline-flex; background: var(--fill); border-radius: 9px; padding: 2px; }
+.seg button { padding: 6px 12px; border-radius: 7px; font-size: 15px; }
+.seg button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); font-weight: 600; }
